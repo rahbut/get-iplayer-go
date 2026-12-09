@@ -132,43 +132,24 @@ type ProgrammeResponse struct {
 	} `json:"programme"`
 }
 
-// CheckPIDType returns the type of the PID (e.g. "episode", "brand")
-func CheckPIDType(pid string) (string, error) {
+// FetchProgrammeInfo fetches /programmes/<pid>.json once and returns both
+// the programme type ("episode", "clip", "series", "brand") and parsed metadata.
+func FetchProgrammeInfo(pid string) (string, *ProgrammeMetadata, error) {
 	url := fmt.Sprintf("https://www.bbc.co.uk/programmes/%s.json", pid)
-	resp, err := http.Get(url)
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Get(url)
 	if err != nil {
-		return "", err
+		return "", nil, fmt.Errorf("failed to fetch programme metadata: %v", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("PID check failed with status: %d", resp.StatusCode)
+		return "", nil, fmt.Errorf("programme metadata request failed with status: %d", resp.StatusCode)
 	}
 
 	var prog ProgrammeResponse
 	if err := json.NewDecoder(resp.Body).Decode(&prog); err != nil {
-		return "", err
-	}
-
-	return prog.Programme.Type, nil
-}
-
-// FetchProgrammeMetadata fetches detailed programme information from BBC's API
-func FetchProgrammeMetadata(pid string) (*ProgrammeMetadata, error) {
-	url := fmt.Sprintf("https://www.bbc.co.uk/programmes/%s.json", pid)
-	resp, err := http.Get(url)
-	if err != nil {
-		return nil, fmt.Errorf("failed to fetch programme metadata: %v", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("programme metadata request failed with status: %d", resp.StatusCode)
-	}
-
-	var prog ProgrammeResponse
-	if err := json.NewDecoder(resp.Body).Decode(&prog); err != nil {
-		return nil, fmt.Errorf("failed to decode programme JSON: %v", err)
+		return "", nil, fmt.Errorf("failed to decode programme JSON: %v", err)
 	}
 
 	metadata := &ProgrammeMetadata{
@@ -243,20 +224,39 @@ func FetchProgrammeMetadata(pid string) (*ProgrammeMetadata, error) {
 	metadata.PlayerURL = fmt.Sprintf("https://www.bbc.co.uk/iplayer/episode/%s", pid)
 	metadata.WebURL = fmt.Sprintf("https://www.bbc.co.uk/programmes/%s", pid)
 
-	return metadata, nil
+	return prog.Programme.Type, metadata, nil
+}
+
+// CheckPIDType returns the type of the PID (e.g. "episode", "brand")
+func CheckPIDType(pid string) (string, error) {
+	pidType, _, err := FetchProgrammeInfo(pid)
+	return pidType, err
+}
+
+// FetchProgrammeMetadata fetches detailed programme information from BBC's API
+func FetchProgrammeMetadata(pid string) (*ProgrammeMetadata, error) {
+	_, metadata, err := FetchProgrammeInfo(pid)
+	return metadata, err
 }
 
 // FindStreams fetches the playlist, gets the VPID, queries mediaselector,
 // finds the best stream, and attempts to synthesize a 1080p stream.
 func FindStreams(pid string) ([]StreamInfo, error) {
-	// 0. Check PID Type
-	pidType, err := CheckPIDType(pid)
-	if err != nil {
-		return nil, fmt.Errorf("failed to check PID type: %v", err)
+	return findStreamsWithInfo(pid, "", nil)
+}
+
+func findStreamsWithInfo(pid, pidType string, metadata *ProgrammeMetadata) ([]StreamInfo, error) {
+	// 0. Check PID Type (and grab programme metadata in the same request)
+	if pidType == "" {
+		var err error
+		pidType, metadata, err = FetchProgrammeInfo(pid)
+		if err != nil {
+			return nil, fmt.Errorf("failed to check PID type: %v", err)
+		}
 	}
 
 	if pidType != "episode" && pidType != "clip" {
-		return nil, fmt.Errorf("PID %s is a '%s', not an episode. Please provide a specific Episode PID.", pid, pidType)
+		return nil, fmt.Errorf("PID %s is a '%s', not an episode. Please provide a specific Episode PID (or use 'get-iplayer-go web' to browse series).", pid, pidType)
 	}
 
 	// 1. Get Playlist JSON
@@ -566,12 +566,15 @@ func FindStreams(pid string) ([]StreamInfo, error) {
 		return streams[i].Bitrate > streams[j].Bitrate
 	})
 
-	// Fetch programme metadata for tagging
-	metadata, err := FetchProgrammeMetadata(pid)
-	if err != nil {
-		// Log warning but don't fail - tagging is optional
-		fmt.Printf("Warning: Could not fetch programme metadata: %v\n", err)
-		fmt.Println("(Proceeding with download, but file will not be tagged)")
+	// Fetch programme metadata for tagging if we don't already have it
+	if metadata == nil {
+		var metaErr error
+		metadata, metaErr = FetchProgrammeMetadata(pid)
+		if metaErr != nil {
+			// Log warning but don't fail - tagging is optional
+			fmt.Printf("Warning: Could not fetch programme metadata: %v\n", metaErr)
+			fmt.Println("(Proceeding with download, but file will not be tagged)")
+		}
 	}
 
 	// Attach metadata to all streams

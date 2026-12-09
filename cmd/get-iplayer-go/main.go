@@ -128,28 +128,55 @@ func runCLI(input string) {
 	fmt.Println("\nAll done!")
 }
 
-// generateFilename creates a human-readable filename from metadata
-// Format: Show.Name.SxxExx.mp4 (e.g., Death.in.Paradise.S15E01.mp4)
-// Falls back to PID.mp4 if metadata unavailable
-// NOTE: Series number comes from BBC metadata which may occasionally be incorrect
+func sanitizeFilenamePart(value string) string {
+	value = strings.TrimSpace(value)
+	value = strings.ReplaceAll(value, " ", ".")
+	value = strings.Map(func(r rune) rune {
+		if r == '/' || r == '\\' || r == ':' || r == '*' || r == '?' || r == '"' || r == '<' || r == '>' || r == '|' {
+			return -1
+		}
+		return r
+	}, value)
+	value = strings.Trim(value, ".")
+	for strings.Contains(value, "..") {
+		value = strings.ReplaceAll(value, "..", ".")
+	}
+	return value
+}
+
+// generateFilename creates a human-readable filename from metadata.
+// Format priority:
+//  1. Show.Name.SxxExx.mp4 (when show, series, and episode numbers are all present)
+//  2. Show.Name.Episode.Title.mp4 (for specials and single-series shows without series numbers)
+//  3. Show.Name.mp4 or Episode.Title.mp4 (for standalone films and one-offs)
+//  4. PID.mp4 (when metadata is unavailable)
+//
+// NOTE: Series number comes from BBC metadata which may occasionally be incorrect.
 func generateFilename(pid string, metadata *ProgrammeMetadata) string {
-	if metadata == nil || metadata.ShowName == "" || metadata.SeriesNum == 0 || metadata.EpisodeNum == 0 {
-		// No metadata or incomplete info, use PID
+	if metadata == nil {
 		return fmt.Sprintf("%s.mp4", pid)
 	}
 
-	// Sanitize show name: replace spaces with periods, remove problematic characters
-	showName := strings.ReplaceAll(metadata.ShowName, " ", ".")
-	// Remove characters that might be problematic in filenames
-	showName = strings.Map(func(r rune) rune {
-		if r == '/' || r == '\\' || r == ':' || r == '*' || r == '?' || r == '"' || r == '<' || r == '>' || r == '|' {
-			return -1 // Remove character
-		}
-		return r
-	}, showName)
+	showName := sanitizeFilenamePart(metadata.ShowName)
+	episodeTitle := sanitizeFilenamePart(metadata.EpisodeTitle)
 
-	// Format as Show.Name.SxxExx.mp4
-	return fmt.Sprintf("%s.S%02dE%02d.mp4", showName, metadata.SeriesNum, metadata.EpisodeNum)
+	if showName != "" && metadata.SeriesNum > 0 && metadata.EpisodeNum > 0 {
+		return fmt.Sprintf("%s.S%02dE%02d.mp4", showName, metadata.SeriesNum, metadata.EpisodeNum)
+	}
+
+	if showName != "" && episodeTitle != "" && !strings.EqualFold(showName, episodeTitle) {
+		return fmt.Sprintf("%s.%s.mp4", showName, episodeTitle)
+	}
+
+	if showName != "" {
+		return fmt.Sprintf("%s.mp4", showName)
+	}
+
+	if episodeTitle != "" {
+		return fmt.Sprintf("%s.mp4", episodeTitle)
+	}
+
+	return fmt.Sprintf("%s.mp4", pid)
 }
 
 // countStreamsByFormat returns counts of streams by format type
@@ -219,32 +246,41 @@ func processHandler(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 
-	// Check if this is a series URL
-	if IsSeriesURL(input) {
-		episodes, err := FetchSeriesEpisodes(input)
-		if err != nil {
+	// Check whether this input is a series/brand URL or PID (or a single episode)
+	series, isSeries, pid, pidType, progMeta, err := TryFetchSeries(input)
+	if err != nil {
+		msg := fmt.Sprintf("Error resolving input: %v", err)
+		if isSeries {
+			msg = fmt.Sprintf("Error fetching series episodes: %v", err)
+		} else if pid == "" {
+			msg = fmt.Sprintf("Error resolving PID: %v", err)
+		}
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"error": msg,
+		})
+		return
+	}
+
+	if isSeries {
+		if series == nil || len(series.Episodes) == 0 {
 			json.NewEncoder(w).Encode(map[string]interface{}{
-				"error": fmt.Sprintf("Error fetching series episodes: %v", err),
+				"error": "No episodes found for series",
 			})
 			return
 		}
 
 		json.NewEncoder(w).Encode(map[string]interface{}{
-			"is_series":       true,
-			"series_episodes": episodes,
+			"is_series":        true,
+			"series_title":     series.Title,
+			"series_base_url":  series.BaseURL,
+			"series_slices":    series.Slices,
+			"current_slice_id": series.CurrentSliceID,
+			"series_episodes":  series.Episodes,
 		})
 		return
 	}
 
-	pid, err := ResolvePID(input)
-	if err != nil {
-		json.NewEncoder(w).Encode(map[string]interface{}{
-			"error": fmt.Sprintf("Error resolving PID: %v", err),
-		})
-		return
-	}
-
-	streams, err := FindStreams(pid)
+	streams, err := findStreamsWithInfo(pid, pidType, progMeta)
 	if err != nil {
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"error": fmt.Sprintf("Error searching for streams: %v", err),

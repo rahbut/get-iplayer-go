@@ -55,10 +55,67 @@ func DownloadThumbnail(thumbnailPID string, outputPath string) error {
 	return fmt.Errorf("failed to download thumbnail: %v", lastErr)
 }
 
+func appendMetadataArg(args []string, key, value string) []string {
+	if strings.TrimSpace(value) == "" {
+		return args
+	}
+	return append(args, "-metadata", fmt.Sprintf("%s=%s", key, value))
+}
+
+func buildMetadataArgs(metadata *ProgrammeMetadata, year, lyrics, copyright string, hdVideo int) []string {
+	var args []string
+
+	args = appendMetadataArg(args, "title", metadata.EpisodeTitle)
+
+	if metadata.Channel != "" {
+		args = appendMetadataArg(args, "artist", metadata.Channel)
+		args = appendMetadataArg(args, "album_artist", metadata.Channel)
+		args = appendMetadataArg(args, "network", metadata.Channel)
+	}
+
+	if metadata.ShowName != "" {
+		args = appendMetadataArg(args, "album", metadata.ShowName)
+		args = appendMetadataArg(args, "show", metadata.ShowName)
+		args = appendMetadataArg(args, "grouping", metadata.ShowName)
+	}
+
+	if metadata.SeriesNum > 0 {
+		args = appendMetadataArg(args, "season_number", fmt.Sprintf("%d", metadata.SeriesNum))
+		args = appendMetadataArg(args, "disc", fmt.Sprintf("%d", metadata.SeriesNum))
+	}
+
+	if metadata.EpisodeNum > 0 {
+		args = appendMetadataArg(args, "episode_sort", fmt.Sprintf("%d", metadata.EpisodeNum))
+		args = appendMetadataArg(args, "track", fmt.Sprintf("%d", metadata.EpisodeNum))
+	}
+
+	args = appendMetadataArg(args, "date", year)
+	args = appendMetadataArg(args, "genre", metadata.Genre)
+
+	if metadata.ShortSynopsis != "" {
+		args = appendMetadataArg(args, "comment", metadata.ShortSynopsis)
+		args = appendMetadataArg(args, "description", metadata.ShortSynopsis)
+	}
+
+	args = appendMetadataArg(args, "synopsis", lyrics)
+	args = appendMetadataArg(args, "copyright", copyright)
+	args = appendMetadataArg(args, "episode_id", metadata.PID)
+
+	if hdVideo > 0 {
+		args = appendMetadataArg(args, "hd_video", fmt.Sprintf("%d", hdVideo))
+	}
+
+	return args
+}
+
 // TagMP4File adds iTunes-compatible metadata tags to an MP4 file
 func TagMP4File(filename string, metadata *ProgrammeMetadata, resolution string) error {
 	if metadata == nil {
 		return fmt.Errorf("no metadata provided")
+	}
+
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		return fmt.Errorf("ffmpeg is required for metadata tagging but was not found on PATH")
 	}
 
 	fmt.Printf("  Tagging MP4 file: %s\n", filepath.Base(filename))
@@ -150,45 +207,8 @@ func TagMP4File(filename string, metadata *ProgrammeMetadata, resolution string)
 		args = append(args, "-disposition:v:1", "attached_pic")
 	}
 
-	// Add metadata tags
-	if metadata.EpisodeTitle != "" {
-		args = append(args, "-metadata", fmt.Sprintf("title=%s", metadata.EpisodeTitle))
-	}
-	if metadata.Channel != "" {
-		args = append(args, "-metadata", fmt.Sprintf("artist=%s", metadata.Channel))
-	}
-	if metadata.ShowName != "" {
-		args = append(args, "-metadata", fmt.Sprintf("album=%s", metadata.ShowName))
-		args = append(args, "-metadata", fmt.Sprintf("show=%s", metadata.ShowName))
-	}
-	if metadata.SeriesNum > 0 {
-		args = append(args, "-metadata", fmt.Sprintf("season_number=%d", metadata.SeriesNum))
-	}
-	if metadata.EpisodeNum > 0 {
-		args = append(args, "-metadata", fmt.Sprintf("episode_sort=%d", metadata.EpisodeNum))
-	}
-	if year != "" {
-		args = append(args, "-metadata", fmt.Sprintf("date=%s", year))
-	}
-	if metadata.Genre != "" {
-		args = append(args, "-metadata", fmt.Sprintf("genre=%s", metadata.Genre))
-	}
-	if metadata.ShortSynopsis != "" {
-		args = append(args, "-metadata", fmt.Sprintf("comment=%s", metadata.ShortSynopsis))
-		args = append(args, "-metadata", fmt.Sprintf("description=%s", metadata.ShortSynopsis))
-	}
-	if lyrics != "" {
-		args = append(args, "-metadata", fmt.Sprintf("synopsis=%s", lyrics))
-	}
-	if copyright != "" {
-		args = append(args, "-metadata", fmt.Sprintf("copyright=%s", copyright))
-	}
-	if metadata.Channel != "" {
-		args = append(args, "-metadata", fmt.Sprintf("network=%s", metadata.Channel))
-	}
-	if hdVideo > 0 {
-		args = append(args, "-metadata", fmt.Sprintf("hd_video=%d", hdVideo))
-	}
+	// Add metadata tags (preserving stream-level metadata such as subtitle language)
+	args = append(args, buildMetadataArgs(metadata, year, lyrics, copyright, hdVideo)...)
 
 	// Output file
 	args = append(args, "-y", tempFile)

@@ -115,13 +115,13 @@
             <!-- Input Section -->
             <div id="inputSection" class="mb-6">
                 <label for="input" class="block text-sm font-medium text-gray-700 mb-2">
-                    BBC iPlayer URL or PID
+                    BBC iPlayer URL or PID (episode, series, or brand)
                 </label>
                 <div class="flex gap-3">
                     <input 
                         type="text" 
                         id="input" 
-                        placeholder="https://www.bbc.co.uk/iplayer/episode/... or PID"
+                        placeholder="Paste an iPlayer / programmes URL, or a PID (e.g. m0012345 or b01pvmf6)"
                         class="flex-1 px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition"
                     />
                     <button 
@@ -132,6 +132,9 @@
                         Process
                     </button>
                 </div>
+                <p class="text-xs text-gray-500 mt-2">
+                    Accepts single episodes, series/brand URLs (<span class="font-mono">/iplayer/episodes/…</span>, <span class="font-mono">/programmes/…</span>), or bare 8-character PIDs.
+                </p>
                 <p id="inputError" class="text-red-500 text-sm mt-2 hidden"></p>
             </div>
 
@@ -147,8 +150,18 @@
             <div id="seriesSection" class="hidden animate-slide-in">
                 <div>
                     <!-- Series header row -->
-                    <div class="flex items-center justify-between mb-4">
-                        <h3 class="text-xl font-semibold text-gray-800">Select Episodes</h3>
+                    <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+                        <div class="flex flex-wrap items-center gap-3 min-w-0">
+                            <h3 id="seriesTitle" class="text-xl font-semibold text-gray-800 truncate">Select Episodes</h3>
+                            <div id="seasonSelectorWrapper" class="hidden flex items-center gap-2">
+                                <label for="seasonSelect" class="sr-only">Season</label>
+                                <select
+                                    id="seasonSelect"
+                                    onchange="selectSeason(this.value)"
+                                    class="px-3 py-1.5 text-sm bg-white border border-gray-300 rounded-lg text-gray-700 font-medium focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition"
+                                ></select>
+                            </div>
+                        </div>
                         <button
                             id="selectAllBtn"
                             onclick="toggleSelectAll()"
@@ -382,12 +395,25 @@
 
         // Series / queue state
         let seriesEpisodes    = [];       // full episode list from server [{id, title, subtitle, synopsis, image_url}]
+        let seriesTitle       = '';       // show/series title if available
+        let seriesBaseURL     = '';       // canonical /iplayer/episodes/<pid> URL for season switching
+        let seriesSlices      = [];       // available seasons [{id, title}]
+        let currentSliceID    = '';       // active season slice id
         let selectedEpisodes  = {};       // pid -> episode metadata (checked episodes)
         let resolvedStreams    = {};       // pid -> resolved stream data OR {error: "msg"}
         let episodeQueue      = [];       // [{pid, showName, episodeTitle, ...stream data}] — built after preflight
         let queueResults      = [];       // [{pid, showName, episodeTitle, filename, status, error}]
         let queueIndex        = 0;
         let isQueueMode       = false;    // false = single direct-PID download
+
+        function escapeHtml(value) {
+            return String(value || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
 
         // ---------------------------------------------------------------------------
         // WebSocket
@@ -438,7 +464,11 @@
                 }
 
                 if (data.is_series) {
-                    seriesEpisodes = data.series_episodes;
+                    seriesTitle    = data.series_title     || '';
+                    seriesBaseURL  = data.series_base_url  || '';
+                    seriesSlices   = data.series_slices    || [];
+                    currentSliceID = data.current_slice_id || '';
+                    seriesEpisodes = data.series_episodes  || [];
                     renderSeries(seriesEpisodes);
                     return;
                 }
@@ -467,15 +497,101 @@
         }
 
         // ---------------------------------------------------------------------------
-        // Render the series episode list with checkboxes
+        // Render the series episode list with checkboxes & optional Season Explorer
         // ---------------------------------------------------------------------------
+        function renderSeasonSelector() {
+            const titleEl = document.getElementById('seriesTitle');
+            titleEl.textContent = seriesTitle || 'Select Episodes';
+
+            const wrapper = document.getElementById('seasonSelectorWrapper');
+            const select  = document.getElementById('seasonSelect');
+
+            if (seriesSlices.length > 1 && seriesBaseURL) {
+                select.innerHTML = '';
+                seriesSlices.forEach(slice => {
+                    const opt = document.createElement('option');
+                    opt.value       = slice.id;
+                    opt.textContent = slice.title;
+                    if (slice.id === currentSliceID) {
+                        opt.selected = true;
+                    }
+                    select.appendChild(opt);
+                });
+                select.disabled = false;
+                wrapper.classList.remove('hidden');
+            } else {
+                select.innerHTML = '';
+                wrapper.classList.add('hidden');
+            }
+        }
+
+        async function selectSeason(sliceId) {
+            if (!seriesBaseURL || !sliceId) return;
+
+            const select       = document.getElementById('seasonSelect');
+            const selectAllBtn = document.getElementById('selectAllBtn');
+            const downloadBtn  = document.getElementById('downloadSelectedBtn');
+            const list         = document.getElementById('episodesList');
+
+            select.disabled       = true;
+            selectAllBtn.disabled = true;
+            downloadBtn.disabled  = true;
+            downloadBtn.onclick   = startQueueDownload;
+
+            selectedEpisodes = {};
+            resolvedStreams  = {};
+            updateSelectionCount();
+
+            list.innerHTML = `
+                <div class="flex items-center justify-center py-10">
+                    <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
+                    <span class="ml-3 text-gray-600 text-sm">Loading episodes…</span>
+                </div>`;
+
+            try {
+                const formData = new FormData();
+                formData.append('input', `${seriesBaseURL}?seriesId=${encodeURIComponent(sliceId)}`);
+
+                const response = await fetch('/process', { method: 'POST', body: formData });
+                const data = await response.json();
+
+                if (data.error) {
+                    throw new Error(data.error);
+                }
+
+                if (data.is_series) {
+                    seriesTitle    = data.series_title     || seriesTitle;
+                    seriesBaseURL  = data.series_base_url  || seriesBaseURL;
+                    if (Array.isArray(data.series_slices) && data.series_slices.length > 0) {
+                        seriesSlices = data.series_slices;
+                    }
+                    currentSliceID = data.current_slice_id || sliceId;
+                    seriesEpisodes = data.series_episodes  || [];
+                    renderSeries(seriesEpisodes);
+                }
+            } catch (err) {
+                list.innerHTML = `
+                    <div class="bg-red-50 border border-red-200 rounded-xl p-4 text-sm text-red-700">
+                        Failed to load season: ${escapeHtml(err.message)}
+                    </div>`;
+            } finally {
+                select.disabled       = false;
+                selectAllBtn.disabled = false;
+            }
+        }
+
         function renderSeries(episodes) {
             hideLoading();
             selectedEpisodes = {};
             resolvedStreams   = {};
 
+            // Reset Download Selected button handler in case it was swapped after partial preflight failure
+            document.getElementById('downloadSelectedBtn').onclick = startQueueDownload;
+
             document.getElementById('inputSection').classList.add('hidden');
             document.getElementById('seriesSection').classList.remove('hidden');
+
+            renderSeasonSelector();
 
             const list = document.getElementById('episodesList');
             list.innerHTML = '';
@@ -497,12 +613,12 @@
                             </div>
                         </div>
                         <!-- Thumbnail -->
-                        ${imgUrl ? `<img src="${imgUrl}" class="w-28 h-16 object-cover rounded-lg flex-shrink-0 hidden sm:block" alt="" />` : ''}
+                        ${imgUrl ? `<img src="${escapeHtml(imgUrl)}" class="w-28 h-16 object-cover rounded-lg flex-shrink-0 hidden sm:block" alt="" />` : ''}
                         <!-- Text -->
                         <div class="flex-1 min-w-0">
-                            <h4 class="font-bold text-gray-800 truncate">${ep.title || 'Unknown Title'}</h4>
-                            <p class="text-sm font-medium text-blue-600 truncate mb-1">${ep.subtitle || ''}</p>
-                            <p class="text-sm text-gray-500 line-clamp-2">${ep.synopsis || ''}</p>
+                            <h4 class="font-bold text-gray-800 truncate">${escapeHtml(ep.title || 'Unknown Title')}</h4>
+                            <p class="text-sm font-medium text-blue-600 truncate mb-1">${escapeHtml(ep.subtitle || '')}</p>
+                            <p class="text-sm text-gray-500 line-clamp-2">${escapeHtml(ep.synopsis || '')}</p>
                         </div>
                     </div>
                     <!-- Status badge (shown during/after preflight) -->
@@ -618,9 +734,11 @@
             // Lock the UI into "resolving" state
             const downloadBtn = document.getElementById('downloadSelectedBtn');
             const selectAllBtn = document.getElementById('selectAllBtn');
+            const seasonSelect = document.getElementById('seasonSelect');
             downloadBtn.disabled  = true;
             downloadBtn.textContent = `Resolving streams\u2026 (0/${pids.length})`;
             selectAllBtn.disabled = true;
+            if (seasonSelect) seasonSelect.disabled = true;
 
             // Disable all cards during preflight
             seriesEpisodes.forEach(ep => {
@@ -695,6 +813,7 @@
                 }
             });
             selectAllBtn.disabled = false;
+            if (seasonSelect) seasonSelect.disabled = false;
 
             // Build the download queue from successfully resolved, still-selected episodes
             episodeQueue = pids
@@ -1108,6 +1227,10 @@
             currentPID        = null;
             currentStreamData = null;
             seriesEpisodes    = [];
+            seriesTitle       = '';
+            seriesBaseURL     = '';
+            seriesSlices      = [];
+            currentSliceID    = '';
             selectedEpisodes  = {};
             resolvedStreams    = {};
             episodeQueue      = [];
