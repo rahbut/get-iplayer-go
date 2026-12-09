@@ -415,7 +415,7 @@
 
     <!-- Confirmation Modal (shared) -->
     <div id="confirmModal" class="modal-hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 dark:bg-black/70">
-        <div id="confirmModalBox" class="bg-white dark:bg-gray-800 dark:border dark:border-gray-700 rounded-2xl shadow-2xl w-full max-w-sm p-6">
+        <div id="confirmModalBox" class="bg-white dark:bg-gray-800 dark:border dark:border-gray-700 rounded-2xl shadow-2xl w-full max-w-md p-6">
             <div class="flex items-start gap-4 mb-5">
                 <div id="confirmModalIcon" class="flex-shrink-0 w-10 h-10 rounded-full flex items-center justify-center">
                     <!-- Icon injected by showConfirm() -->
@@ -425,13 +425,16 @@
                     <p id="confirmModalBody" class="text-sm text-gray-600 dark:text-gray-300 leading-relaxed"></p>
                 </div>
             </div>
-            <div class="flex gap-3 justify-end">
+            <div class="flex flex-wrap gap-2.5 justify-end">
                 <button id="confirmModalCancel"
-                    class="px-5 py-2 rounded-lg border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 transition font-medium text-sm">
+                    class="px-4 py-2 rounded-lg border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 transition font-medium text-sm">
                     Cancel
                 </button>
+                <button id="confirmModalSecondary"
+                    class="hidden px-4 py-2 rounded-lg border border-red-300 dark:border-red-700 text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/50 transition font-medium text-sm">
+                </button>
                 <button id="confirmModalOk"
-                    class="px-5 py-2 rounded-lg text-white font-medium text-sm transition">
+                    class="px-4 py-2 rounded-lg text-white font-medium text-sm transition">
                     Confirm
                 </button>
             </div>
@@ -477,6 +480,7 @@
         let queueResults      = [];       // [{pid, showName, episodeTitle, filename, status, error}]
         let queueIndex        = 0;
         let isQueueMode       = false;    // false = single direct-PID download
+        let cancelEntireQueue = false;    // true when user chooses "Cancel all" during a queue
 
         function escapeHtml(value) {
             return String(value || '')
@@ -921,9 +925,10 @@
         }
 
         function beginQueueDownload() {
-            isQueueMode  = true;
-            queueResults = [];
-            queueIndex   = 0;
+            isQueueMode       = true;
+            cancelEntireQueue = false;
+            queueResults      = [];
+            queueIndex        = 0;
             downloadNextInQueue();
         }
 
@@ -993,6 +998,26 @@
 
             queueIndex++;
 
+            if (cancelEntireQueue) {
+                // Mark any remaining queued episodes as cancelled and go straight to summary
+                while (queueIndex < episodeQueue.length) {
+                    const skipped = episodeQueue[queueIndex];
+                    queueResults.push({
+                        pid:           skipped.pid,
+                        showName:      skipped.showName,
+                        episodeTitle:  skipped.episodeTitle,
+                        filename:      null,
+                        fileSizeBytes: 0,
+                        status:        'error',
+                        error:         'Cancelled'
+                    });
+                    queueIndex++;
+                }
+                cancelEntireQueue = false;
+                showSummary();
+                return;
+            }
+
             if (queueIndex < episodeQueue.length) {
                 downloadNextInQueue();
             } else {
@@ -1006,7 +1031,8 @@
         async function startDownload() {
             if (!currentStreamData) return;
 
-            isQueueMode  = false;
+            isQueueMode       = false;
+            cancelEntireQueue = false;
             episodeQueue = [currentStreamData];
             queueResults = [];
             queueIndex   = 0;
@@ -1037,23 +1063,41 @@
         async function cancelDownload() {
             if (!currentPID) return;
 
+            const remainingInQueue = isQueueMode ? (episodeQueue.length - queueIndex - 1) : 0;
+            let choice;
+
             try {
-                await showConfirm({
-                    title:    'Cancel download?',
-                    body:     'This will stop the current download. Any partial files will be cleaned up.',
-                    okLabel:  'Yes, cancel',
-                    variant:  'danger',
-                });
+                if (remainingInQueue > 0) {
+                    const epWord = remainingInQueue === 1 ? 'episode' : 'episodes';
+                    choice = await showConfirm({
+                        title:          'Cancel download?',
+                        body:           `There ${remainingInQueue === 1 ? 'is' : 'are'} ${remainingInQueue} more ${epWord} queued after this one. Stop just the current episode, or cancel the entire queue?`,
+                        cancelLabel:    'Keep downloading',
+                        secondaryLabel: 'This episode',
+                        okLabel:        'Cancel all',
+                        variant:        'danger',
+                    });
+                } else {
+                    choice = await showConfirm({
+                        title:    'Cancel download?',
+                        body:     'This will stop the current download. Any partial files will be cleaned up.',
+                        okLabel:  'Yes, cancel',
+                        variant:  'danger',
+                    });
+                }
             } catch {
                 return; // user dismissed
             }
+
+            cancelEntireQueue = remainingInQueue > 0 && choice === 'ok';
 
             try {
                 const formData = new FormData();
                 formData.append('pid', currentPID);
                 await fetch('/cancel', { method: 'POST', body: formData });
-                addStatusMessage('Cancelling download...');
+                addStatusMessage(cancelEntireQueue ? 'Cancelling download and remaining queue...' : 'Cancelling download...');
             } catch (error) {
+                cancelEntireQueue = false;
                 console.error('Failed to cancel:', error);
             }
         }
@@ -1311,6 +1355,7 @@
             queueResults      = [];
             queueIndex        = 0;
             isQueueMode       = false;
+            cancelEntireQueue = false;
 
             // Reset Download Selected button handler in case it was swapped
             const btn = document.getElementById('downloadSelectedBtn');
@@ -1327,9 +1372,9 @@
         let _confirmResolve = null;
         let _confirmReject  = null;
 
-        // Returns a Promise that resolves (true) on OK, rejects on Cancel.
+        // Returns a Promise that resolves ('ok' or 'secondary') on confirm, rejects on Cancel.
         // variant: 'info' (blue, default) | 'warning' (amber) | 'danger' (red)
-        function showConfirm({ title, body, okLabel = 'Confirm', cancelLabel = 'Cancel', variant = 'info' }) {
+        function showConfirm({ title, body, okLabel = 'Confirm', cancelLabel = 'Cancel', secondaryLabel = null, variant = 'info' }) {
             return new Promise((resolve, reject) => {
                 _confirmResolve = resolve;
                 _confirmReject  = reject;
@@ -1338,6 +1383,16 @@
                 document.getElementById('confirmModalBody').textContent   = body;
                 document.getElementById('confirmModalCancel').textContent = cancelLabel;
                 document.getElementById('confirmModalOk').textContent     = okLabel;
+
+                const secondaryBtn = document.getElementById('confirmModalSecondary');
+                if (secondaryLabel) {
+                    secondaryBtn.textContent = secondaryLabel;
+                    secondaryBtn.classList.remove('hidden');
+                    secondaryBtn.onclick = () => { hideConfirm(); resolve('secondary'); };
+                } else {
+                    secondaryBtn.classList.add('hidden');
+                    secondaryBtn.onclick = null;
+                }
 
                 // Variant colours
                 const variants = {
@@ -1364,10 +1419,10 @@
                 iconEl.innerHTML = iconSvgs[variant] || iconSvgs.info;
 
                 const okBtn = document.getElementById('confirmModalOk');
-                okBtn.className = `px-5 py-2 rounded-lg text-white font-medium text-sm transition ${v.btn}`;
+                okBtn.className = `px-4 py-2 rounded-lg text-white font-medium text-sm transition ${v.btn}`;
 
                 document.getElementById('confirmModalCancel').onclick = () => { hideConfirm(); reject(); };
-                okBtn.onclick = () => { hideConfirm(); resolve(true); };
+                okBtn.onclick = () => { hideConfirm(); resolve('ok'); };
 
                 const modal = document.getElementById('confirmModal');
                 modal.classList.remove('modal-hidden');
@@ -1399,8 +1454,9 @@
         // Close modal on backdrop click
         document.getElementById('confirmModal').addEventListener('click', (e) => {
             if (e.target === document.getElementById('confirmModal')) {
+                const reject = _confirmReject;
                 hideConfirm();
-                if (_confirmReject) _confirmReject();
+                if (reject) reject();
             }
         });
     </script>
