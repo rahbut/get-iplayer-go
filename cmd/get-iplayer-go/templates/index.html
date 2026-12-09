@@ -5,7 +5,22 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>get-iplayer-go</title>
     <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = { darkMode: 'class' };
+        (function () {
+            let saved = null;
+            try { saved = localStorage.getItem('theme'); } catch {}
+            const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+            if (saved === 'dark' || (!saved && prefersDark)) {
+                document.documentElement.classList.add('dark');
+            }
+        })();
+    </script>
     <style>
+        html.dark {
+            color-scheme: dark;
+        }
+
         @keyframes slideIn {
             from {
                 opacity: 0;
@@ -53,6 +68,18 @@
             background: #555;
         }
 
+        html.dark .custom-scrollbar::-webkit-scrollbar-track {
+            background: #1f2937;
+        }
+
+        html.dark .custom-scrollbar::-webkit-scrollbar-thumb {
+            background: #4b5563;
+        }
+
+        html.dark .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+            background: #6b7280;
+        }
+
         .episode-card {
             cursor: pointer;
             transition: box-shadow 0.15s ease, opacity 0.2s ease;
@@ -62,9 +89,18 @@
             box-shadow: 0 4px 12px rgba(0,0,0,0.1);
         }
 
+        html.dark .episode-card:hover:not(.episode-unavailable) {
+            box-shadow: 0 4px 12px rgba(0,0,0,0.35);
+        }
+
         .episode-card.episode-selected {
             border-color: #3b82f6;
             background-color: #eff6ff;
+        }
+
+        html.dark .episode-card.episode-selected {
+            border-color: #3b82f6;
+            background-color: rgba(30, 58, 138, 0.35);
         }
 
         .episode-card.episode-unavailable {
@@ -102,19 +138,37 @@
         }
     </style>
 </head>
-<body class="bg-gradient-to-br from-gray-50 to-gray-100 min-h-screen">
+<body class="bg-gradient-to-br from-gray-50 to-gray-100 dark:from-gray-900 dark:to-gray-950 dark:text-gray-100 min-h-screen transition-colors duration-200">
     <div class="container mx-auto px-4 py-8 max-w-6xl">
         <!-- Header -->
-        <div class="mb-8 text-center">
-            <h1 class="text-4xl font-bold text-gray-800 mb-2">get-iplayer-go</h1>
-            <p class="text-gray-600">Download BBC iPlayer programmes in 1080p</p>
+        <div class="relative mb-8 text-center pt-10 sm:pt-0">
+            <button
+                id="themeToggle"
+                type="button"
+                onclick="toggleTheme()"
+                aria-label="Toggle dark mode"
+                aria-pressed="false"
+                title="Toggle dark mode"
+                class="absolute top-0 right-0 p-2.5 rounded-xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 shadow-sm transition-colors"
+            >
+                <!-- Sun icon (shown in dark mode) -->
+                <svg class="w-5 h-5 hidden dark:block" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z" />
+                </svg>
+                <!-- Moon icon (shown in light mode) -->
+                <svg class="w-5 h-5 block dark:hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" />
+                </svg>
+            </button>
+            <h1 class="text-4xl font-bold text-gray-800 dark:text-gray-100 mb-2">get-iplayer-go</h1>
+            <p class="text-gray-600 dark:text-gray-400">Download BBC iPlayer programmes in 1080p</p>
         </div>
 
         <!-- Main Card -->
-        <div class="bg-white rounded-2xl shadow-xl p-8 mb-8">
+        <div class="bg-white dark:bg-gray-800 rounded-2xl shadow-xl dark:shadow-none dark:border dark:border-gray-700 p-8 mb-8 transition-colors duration-200">
             <!-- Input Section -->
             <div id="inputSection" class="mb-6">
-                <label for="input" class="block text-sm font-medium text-gray-700 mb-2">
+                <label for="input" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
                     BBC iPlayer URL or PID (episode, series, or brand)
                 </label>
                 <div class="flex gap-3">
@@ -122,27 +176,27 @@
                         type="text" 
                         id="input" 
                         placeholder="Paste an iPlayer / programmes URL, or a PID (e.g. m0012345 or b01pvmf6)"
-                        class="flex-1 px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition"
+                        class="flex-1 px-4 py-3 bg-white dark:bg-gray-900 border border-gray-300 dark:border-gray-600 text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition"
                     />
                     <button 
                         id="processBtn"
                         onclick="processInput()"
-                        class="px-8 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 focus:ring-4 focus:ring-blue-200 transition font-medium"
+                        class="px-8 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 focus:ring-4 focus:ring-blue-200 dark:focus:ring-blue-900 transition font-medium"
                     >
                         Process
                     </button>
                 </div>
-                <p class="text-xs text-gray-500 mt-2">
+                <p class="text-xs text-gray-500 dark:text-gray-400 mt-2">
                     Accepts single episodes, series/brand URLs (<span class="font-mono">/iplayer/episodes/…</span>, <span class="font-mono">/programmes/…</span>), or bare 8-character PIDs.
                 </p>
-                <p id="inputError" class="text-red-500 text-sm mt-2 hidden"></p>
+                <p id="inputError" class="text-red-500 dark:text-red-400 text-sm mt-2 hidden"></p>
             </div>
 
             <!-- Loading State -->
             <div id="loadingState" class="hidden">
                 <div class="flex items-center justify-center py-8">
-                    <div class="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
-                    <span class="ml-4 text-gray-600">Processing...</span>
+                    <div class="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 dark:border-blue-400"></div>
+                    <span class="ml-4 text-gray-600 dark:text-gray-300">Processing...</span>
                 </div>
             </div>
 
@@ -152,20 +206,20 @@
                     <!-- Series header row -->
                     <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
                         <div class="flex flex-wrap items-center gap-3 min-w-0">
-                            <h3 id="seriesTitle" class="text-xl font-semibold text-gray-800 truncate">Select Episodes</h3>
+                            <h3 id="seriesTitle" class="text-xl font-semibold text-gray-800 dark:text-gray-100 truncate">Select Episodes</h3>
                             <div id="seasonSelectorWrapper" class="hidden flex items-center gap-2">
                                 <label for="seasonSelect" class="sr-only">Season</label>
                                 <select
                                     id="seasonSelect"
                                     onchange="selectSeason(this.value)"
-                                    class="px-3 py-1.5 text-sm bg-white border border-gray-300 rounded-lg text-gray-700 font-medium focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition"
+                                    class="px-3 py-1.5 text-sm bg-white dark:bg-gray-900 border border-gray-300 dark:border-gray-600 rounded-lg text-gray-700 dark:text-gray-200 font-medium focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition"
                                 ></select>
                             </div>
                         </div>
                         <button
                             id="selectAllBtn"
                             onclick="toggleSelectAll()"
-                            class="px-4 py-1.5 text-sm bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition font-medium"
+                            class="px-4 py-1.5 text-sm bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-600 transition font-medium"
                         >
                             Select All
                         </button>
@@ -180,7 +234,7 @@
                     <div class="flex items-center justify-between mt-6">
                         <button
                             onclick="resetForm()"
-                            class="px-6 py-2 bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300 transition font-medium"
+                            class="px-6 py-2 bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-200 rounded-lg hover:bg-gray-300 dark:hover:bg-gray-600 transition font-medium"
                         >
                             Back
                         </button>
@@ -199,15 +253,15 @@
             <!-- Stream Info Section (shown after processing a single episode directly) -->
             <div id="streamInfo" class="hidden animate-slide-in">
                 <div>
-                    <h3 class="text-lg font-semibold text-gray-800 mb-4">Ready to Download</h3>
+                    <h3 class="text-lg font-semibold text-gray-800 dark:text-gray-100 mb-4">Ready to Download</h3>
                     
-                    <div class="bg-gradient-to-r from-blue-50 to-indigo-50 rounded-xl p-6 mb-4">
+                    <div class="bg-gradient-to-r from-blue-50 to-indigo-50 dark:from-gray-900 dark:to-slate-900 dark:border dark:border-gray-700 rounded-xl p-6 mb-4">
                         <div class="flex gap-4">
                             <img id="thumbnail" class="w-32 h-18 object-cover rounded-lg" />
                             <div class="flex-1">
-                                <h4 id="showName" class="font-bold text-lg text-gray-800 mb-1"></h4>
-                                <p id="episodeTitle" class="text-gray-600 mb-2"></p>
-                                <div class="flex gap-4 text-sm text-gray-500">
+                                <h4 id="showName" class="font-bold text-lg text-gray-800 dark:text-gray-100 mb-1"></h4>
+                                <p id="episodeTitle" class="text-gray-600 dark:text-gray-300 mb-2"></p>
+                                <div class="flex gap-4 text-sm text-gray-500 dark:text-gray-400">
                                     <span id="quality" class="font-medium"></span>
                                     <span>•</span>
                                     <span id="format"></span>
@@ -219,7 +273,7 @@
                     <button 
                         id="downloadBtn"
                         onclick="startDownload()"
-                        class="w-full py-4 bg-gradient-to-r from-green-500 to-green-600 text-white rounded-lg hover:from-green-600 hover:to-green-700 focus:ring-4 focus:ring-green-200 transition font-semibold text-lg shadow-lg"
+                        class="w-full py-4 bg-gradient-to-r from-green-500 to-green-600 text-white rounded-lg hover:from-green-600 hover:to-green-700 focus:ring-4 focus:ring-green-200 dark:focus:ring-green-900 transition font-semibold text-lg shadow-lg"
                     >
                         Download Now
                     </button>
@@ -230,74 +284,74 @@
             <div id="progressSection" class="hidden animate-slide-in">
                 <div>
                     <div class="flex justify-between items-center mb-4">
-                        <h3 class="text-lg font-semibold text-gray-800">Downloading</h3>
+                        <h3 class="text-lg font-semibold text-gray-800 dark:text-gray-100">Downloading</h3>
                         <button 
                             id="cancelBtn"
                             onclick="cancelDownload()"
-                            class="px-4 py-2 text-red-600 border border-red-300 rounded-lg hover:bg-red-50 transition text-sm font-medium"
+                            class="px-4 py-2 text-red-600 dark:text-red-400 border border-red-300 dark:border-red-800 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/50 transition text-sm font-medium"
                         >
                             Cancel
                         </button>
                     </div>
 
                     <!-- Overall queue progress (hidden for single-episode downloads) -->
-                    <div id="queueProgressSection" class="hidden mb-5 bg-gray-50 rounded-xl p-4">
+                    <div id="queueProgressSection" class="hidden mb-5 bg-gray-50 dark:bg-gray-900/70 rounded-xl p-4">
                         <div class="flex justify-between items-center mb-2">
-                            <span class="text-sm font-semibold text-gray-700" id="queueProgressLabel">Episode 1 of 1</span>
-                            <span class="text-sm text-gray-500" id="queueProgressCount"></span>
+                            <span class="text-sm font-semibold text-gray-700 dark:text-gray-200" id="queueProgressLabel">Episode 1 of 1</span>
+                            <span class="text-sm text-gray-500 dark:text-gray-400" id="queueProgressCount"></span>
                         </div>
-                        <div class="w-full bg-gray-200 rounded-full h-2 overflow-hidden">
+                        <div class="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2 overflow-hidden">
                             <div id="queueProgressBar" class="progress-bar h-full bg-gradient-to-r from-indigo-400 to-indigo-500 rounded-full" style="width: 0%"></div>
                         </div>
                         <!-- Current episode info -->
-                        <p id="queueCurrentEpisode" class="text-sm text-gray-600 mt-2 truncate"></p>
+                        <p id="queueCurrentEpisode" class="text-sm text-gray-600 dark:text-gray-400 mt-2 truncate"></p>
                     </div>
 
                     <!-- Step Indicator -->
                     <div class="flex justify-between mb-6">
                         <div id="step1" class="flex-1 text-center">
-                            <div class="w-10 h-10 mx-auto rounded-full bg-gray-200 flex items-center justify-center font-bold text-gray-500 mb-2">1</div>
-                            <p class="text-xs text-gray-600">Downloading</p>
+                            <div class="w-10 h-10 mx-auto rounded-full bg-gray-200 dark:bg-gray-700 flex items-center justify-center font-bold text-gray-500 dark:text-gray-400 mb-2">1</div>
+                            <p class="text-xs text-gray-600 dark:text-gray-400">Downloading</p>
                         </div>
-                        <div class="flex-1 border-t-2 border-gray-200 mt-5"></div>
+                        <div class="flex-1 border-t-2 border-gray-200 dark:border-gray-700 mt-5"></div>
                         <div id="step2" class="flex-1 text-center">
-                            <div class="w-10 h-10 mx-auto rounded-full bg-gray-200 flex items-center justify-center font-bold text-gray-500 mb-2">2</div>
-                            <p class="text-xs text-gray-600">Validating</p>
+                            <div class="w-10 h-10 mx-auto rounded-full bg-gray-200 dark:bg-gray-700 flex items-center justify-center font-bold text-gray-500 dark:text-gray-400 mb-2">2</div>
+                            <p class="text-xs text-gray-600 dark:text-gray-400">Validating</p>
                         </div>
-                        <div class="flex-1 border-t-2 border-gray-200 mt-5"></div>
+                        <div class="flex-1 border-t-2 border-gray-200 dark:border-gray-700 mt-5"></div>
                         <div id="step3" class="flex-1 text-center">
-                            <div class="w-10 h-10 mx-auto rounded-full bg-gray-200 flex items-center justify-center font-bold text-gray-500 mb-2">3</div>
-                            <p class="text-xs text-gray-600">Muxing</p>
+                            <div class="w-10 h-10 mx-auto rounded-full bg-gray-200 dark:bg-gray-700 flex items-center justify-center font-bold text-gray-500 dark:text-gray-400 mb-2">3</div>
+                            <p class="text-xs text-gray-600 dark:text-gray-400">Muxing</p>
                         </div>
                     </div>
 
                     <!-- Audio Progress Bar -->
                     <div class="mb-4">
                         <div class="flex justify-between text-sm mb-2">
-                            <span class="font-medium text-gray-700">Audio</span>
-                            <span id="audioProgress" class="text-gray-600">0%</span>
+                            <span class="font-medium text-gray-700 dark:text-gray-200">Audio</span>
+                            <span id="audioProgress" class="text-gray-600 dark:text-gray-400">0%</span>
                         </div>
-                        <div class="w-full bg-gray-200 rounded-full h-3 overflow-hidden">
+                        <div class="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-3 overflow-hidden">
                             <div id="audioBar" class="progress-bar h-full bg-gradient-to-r from-purple-500 to-purple-600 rounded-full" style="width: 0%"></div>
                         </div>
-                        <p id="audioSegments" class="text-xs text-gray-500 mt-1">0/0 segments</p>
+                        <p id="audioSegments" class="text-xs text-gray-500 dark:text-gray-400 mt-1">0/0 segments</p>
                     </div>
 
                     <!-- Video Progress Bar -->
                     <div class="mb-6">
                         <div class="flex justify-between text-sm mb-2">
-                            <span class="font-medium text-gray-700">Video</span>
-                            <span id="videoProgress" class="text-gray-600">0%</span>
+                            <span class="font-medium text-gray-700 dark:text-gray-200">Video</span>
+                            <span id="videoProgress" class="text-gray-600 dark:text-gray-400">0%</span>
                         </div>
-                        <div class="w-full bg-gray-200 rounded-full h-3 overflow-hidden">
+                        <div class="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-3 overflow-hidden">
                             <div id="videoBar" class="progress-bar h-full bg-gradient-to-r from-blue-500 to-blue-600 rounded-full" style="width: 0%"></div>
                         </div>
-                        <p id="videoSegments" class="text-xs text-gray-500 mt-1">0/0 segments</p>
+                        <p id="videoSegments" class="text-xs text-gray-500 dark:text-gray-400 mt-1">0/0 segments</p>
                     </div>
 
                     <!-- Status Messages -->
-                    <div class="bg-gray-50 rounded-lg p-4 custom-scrollbar max-h-32 overflow-y-auto">
-                        <div id="statusMessages" class="text-sm text-gray-600 font-mono space-y-1">
+                    <div class="bg-gray-50 dark:bg-gray-900 rounded-lg p-4 custom-scrollbar max-h-32 overflow-y-auto">
+                        <div id="statusMessages" class="text-sm text-gray-600 dark:text-gray-300 font-mono space-y-1">
                             <p>Initializing...</p>
                         </div>
                     </div>
@@ -308,12 +362,12 @@
             <div id="summarySection" class="hidden animate-slide-in">
                 <div>
                     <div class="flex items-center gap-3 mb-6">
-                        <div class="w-10 h-10 bg-green-100 rounded-full flex items-center justify-center flex-shrink-0">
-                            <svg class="w-5 h-5 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <div class="w-10 h-10 bg-green-100 dark:bg-green-900/50 rounded-full flex items-center justify-center flex-shrink-0">
+                            <svg class="w-5 h-5 text-green-600 dark:text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path>
                             </svg>
                         </div>
-                        <h3 id="summaryTitle" class="text-xl font-bold text-gray-800">Download Complete!</h3>
+                        <h3 id="summaryTitle" class="text-xl font-bold text-gray-800 dark:text-gray-100">Download Complete!</h3>
                     </div>
 
                     <div id="summaryList" class="space-y-2 max-h-[50vh] overflow-y-auto custom-scrollbar pr-1 mb-6">
@@ -332,19 +386,19 @@
             <!-- Error Section -->
             <div id="errorSection" class="hidden animate-slide-in">
                 <div>
-                    <div class="bg-red-50 border border-red-200 rounded-lg p-6">
+                    <div class="bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 rounded-lg p-6">
                         <div class="flex gap-3">
-                            <svg class="w-6 h-6 text-red-600 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <svg class="w-6 h-6 text-red-600 dark:text-red-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
                             </svg>
                             <div class="flex-1">
-                                <h4 class="font-semibold text-red-800 mb-1">Download Failed</h4>
-                                <p id="errorMessage" class="text-red-700 text-sm"></p>
+                                <h4 class="font-semibold text-red-800 dark:text-red-300 mb-1">Download Failed</h4>
+                                <p id="errorMessage" class="text-red-700 dark:text-red-300 text-sm"></p>
                             </div>
                         </div>
                         <button 
                             onclick="resetForm()"
-                            class="mt-4 px-6 py-2 bg-white border border-red-300 text-red-700 rounded-lg hover:bg-red-50 transition font-medium"
+                            class="mt-4 px-6 py-2 bg-white dark:bg-gray-800 border border-red-300 dark:border-red-800 text-red-700 dark:text-red-300 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/50 transition font-medium"
                         >
                             Try Again
                         </button>
@@ -354,27 +408,26 @@
         </div>
 
         <!-- App Version Footer -->
-        <div class="text-center text-xs text-gray-400 mt-8 mb-4">
+        <div class="text-center text-xs text-gray-400 dark:text-gray-500 mt-8 mb-4">
             Version: {{.Version}} | Build Time: {{.BuildTime}}
         </div>
     </div>
 
     <!-- Confirmation Modal (shared) -->
-    <div id="confirmModal" class="modal-hidden fixed inset-0 z-50 flex items-center justify-center p-4"
-         style="background: rgba(0,0,0,0.45);">
-        <div id="confirmModalBox" class="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6">
+    <div id="confirmModal" class="modal-hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 dark:bg-black/70">
+        <div id="confirmModalBox" class="bg-white dark:bg-gray-800 dark:border dark:border-gray-700 rounded-2xl shadow-2xl w-full max-w-sm p-6">
             <div class="flex items-start gap-4 mb-5">
                 <div id="confirmModalIcon" class="flex-shrink-0 w-10 h-10 rounded-full flex items-center justify-center">
                     <!-- Icon injected by showConfirm() -->
                 </div>
                 <div class="flex-1 min-w-0">
-                    <h3 id="confirmModalTitle" class="text-lg font-bold text-gray-800 mb-1"></h3>
-                    <p id="confirmModalBody" class="text-sm text-gray-600 leading-relaxed"></p>
+                    <h3 id="confirmModalTitle" class="text-lg font-bold text-gray-800 dark:text-gray-100 mb-1"></h3>
+                    <p id="confirmModalBody" class="text-sm text-gray-600 dark:text-gray-300 leading-relaxed"></p>
                 </div>
             </div>
             <div class="flex gap-3 justify-end">
                 <button id="confirmModalCancel"
-                    class="px-5 py-2 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 transition font-medium text-sm">
+                    class="px-5 py-2 rounded-lg border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 transition font-medium text-sm">
                     Cancel
                 </button>
                 <button id="confirmModalOk"
@@ -386,6 +439,25 @@
     </div>
 
     <script>
+        // ---------------------------------------------------------------------------
+        // Theme
+        // ---------------------------------------------------------------------------
+        function syncThemeToggleUI() {
+            const btn = document.getElementById('themeToggle');
+            if (!btn) return;
+            const isDark = document.documentElement.classList.contains('dark');
+            btn.setAttribute('aria-pressed', String(isDark));
+            const label = isDark ? 'Switch to light mode' : 'Switch to dark mode';
+            btn.setAttribute('title', label);
+            btn.setAttribute('aria-label', label);
+        }
+
+        function toggleTheme() {
+            const isDark = document.documentElement.classList.toggle('dark');
+            try { localStorage.setItem('theme', isDark ? 'dark' : 'light'); } catch {}
+            syncThemeToggleUI();
+        }
+
         // ---------------------------------------------------------------------------
         // State
         // ---------------------------------------------------------------------------
@@ -544,8 +616,8 @@
 
             list.innerHTML = `
                 <div class="flex items-center justify-center py-10">
-                    <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
-                    <span class="ml-3 text-gray-600 text-sm">Loading episodes…</span>
+                    <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 dark:border-blue-400"></div>
+                    <span class="ml-3 text-gray-600 dark:text-gray-300 text-sm">Loading episodes…</span>
                 </div>`;
 
             try {
@@ -571,7 +643,7 @@
                 }
             } catch (err) {
                 list.innerHTML = `
-                    <div class="bg-red-50 border border-red-200 rounded-xl p-4 text-sm text-red-700">
+                    <div class="bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 rounded-xl p-4 text-sm text-red-700 dark:text-red-300">
                         Failed to load season: ${escapeHtml(err.message)}
                     </div>`;
             } finally {
@@ -599,7 +671,7 @@
             episodes.forEach(ep => {
                 const div = document.createElement('div');
                 div.id        = `card-${ep.id}`;
-                div.className = 'episode-card bg-white border-2 border-gray-200 rounded-xl p-4 flex flex-col sm:flex-row gap-4';
+                div.className = 'episode-card bg-white dark:bg-gray-900/60 border-2 border-gray-200 dark:border-gray-700 rounded-xl p-4 flex flex-col sm:flex-row gap-4';
                 div.setAttribute('data-pid', ep.id);
                 div.onclick = () => toggleEpisode(ep.id);
 
@@ -609,16 +681,16 @@
                     <div class="flex items-start gap-3 flex-1 min-w-0">
                         <!-- Checkbox -->
                         <div class="flex-shrink-0 mt-1">
-                            <div id="check-${ep.id}" class="w-5 h-5 rounded border-2 border-gray-300 flex items-center justify-center transition-colors">
+                            <div id="check-${ep.id}" class="w-5 h-5 rounded border-2 border-gray-300 dark:border-gray-500 flex items-center justify-center transition-colors">
                             </div>
                         </div>
                         <!-- Thumbnail -->
                         ${imgUrl ? `<img src="${escapeHtml(imgUrl)}" class="w-28 h-16 object-cover rounded-lg flex-shrink-0 hidden sm:block" alt="" />` : ''}
                         <!-- Text -->
                         <div class="flex-1 min-w-0">
-                            <h4 class="font-bold text-gray-800 truncate">${escapeHtml(ep.title || 'Unknown Title')}</h4>
-                            <p class="text-sm font-medium text-blue-600 truncate mb-1">${escapeHtml(ep.subtitle || '')}</p>
-                            <p class="text-sm text-gray-500 line-clamp-2">${escapeHtml(ep.synopsis || '')}</p>
+                            <h4 class="font-bold text-gray-800 dark:text-gray-100 truncate">${escapeHtml(ep.title || 'Unknown Title')}</h4>
+                            <p class="text-sm font-medium text-blue-600 dark:text-blue-400 truncate mb-1">${escapeHtml(ep.subtitle || '')}</p>
+                            <p class="text-sm text-gray-500 dark:text-gray-400 line-clamp-2">${escapeHtml(ep.synopsis || '')}</p>
                         </div>
                     </div>
                     <!-- Status badge (shown during/after preflight) -->
@@ -666,7 +738,7 @@
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 13l4 4L19 7"/>
                 </svg>`;
             } else {
-                check.className = 'w-5 h-5 rounded border-2 border-gray-300 flex items-center justify-center transition-colors';
+                check.className = 'w-5 h-5 rounded border-2 border-gray-300 dark:border-gray-500 flex items-center justify-center transition-colors';
                 check.innerHTML = '';
             }
         }
@@ -774,7 +846,7 @@
 
                     // Green tick badge
                     if (badge) badge.innerHTML = `
-                        <span class="flex items-center gap-1 text-xs font-medium text-green-700 bg-green-50 border border-green-200 rounded-full px-2 py-0.5">
+                        <span class="flex items-center gap-1 text-xs font-medium text-green-700 dark:text-green-300 bg-green-50 dark:bg-green-950/60 border border-green-200 dark:border-green-800 rounded-full px-2 py-0.5">
                             <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 13l4 4L19 7"/>
                             </svg>
@@ -787,7 +859,7 @@
                     const card = document.getElementById(`card-${pid}`);
                     if (card) card.classList.add('episode-unavailable');
                     if (badge) badge.innerHTML = `
-                        <span class="flex items-center gap-1 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-full px-2 py-0.5">
+                        <span class="flex items-center gap-1 text-xs font-medium text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800 rounded-full px-2 py-0.5">
                             <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
                             </svg>
@@ -1063,13 +1135,15 @@
             queueResults.forEach(r => {
                 const row = document.createElement('div');
                 row.className = 'flex items-start gap-3 p-3 rounded-lg ' +
-                    (r.status === 'success' ? 'bg-green-50 border border-green-100' : 'bg-red-50 border border-red-100');
+                    (r.status === 'success'
+                        ? 'bg-green-50 dark:bg-green-950/40 border border-green-100 dark:border-green-800'
+                        : 'bg-red-50 dark:bg-red-950/40 border border-red-100 dark:border-red-800');
 
                 const icon = r.status === 'success'
-                    ? `<svg class="w-5 h-5 text-green-600 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    ? `<svg class="w-5 h-5 text-green-600 dark:text-green-400 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
                        </svg>`
-                    : `<svg class="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    : `<svg class="w-5 h-5 text-red-500 dark:text-red-400 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
                        </svg>`;
 
@@ -1077,15 +1151,15 @@
                 const sizeStr = formatFileSize(r.fileSizeBytes);
                 const detail = r.status === 'success'
                     ? `<div class="flex items-center gap-2 flex-wrap mt-0.5">
-                           <span class="text-xs text-green-700 font-mono break-all">${r.filename || ''}</span>
-                           ${sizeStr ? `<span class="text-xs text-green-600 font-semibold whitespace-nowrap">${sizeStr}</span>` : ''}
+                           <span class="text-xs text-green-700 dark:text-green-300 font-mono break-all">${r.filename || ''}</span>
+                           ${sizeStr ? `<span class="text-xs text-green-600 dark:text-green-400 font-semibold whitespace-nowrap">${sizeStr}</span>` : ''}
                        </div>`
-                    : `<span class="text-xs text-red-600">${r.error || 'Unknown error'}</span>`;
+                    : `<span class="text-xs text-red-600 dark:text-red-400">${r.error || 'Unknown error'}</span>`;
 
                 row.innerHTML = `
                     ${icon}
                     <div class="flex-1 min-w-0">
-                        <p class="text-sm font-medium ${r.status === 'success' ? 'text-green-800' : 'text-red-800'} truncate">${label}</p>
+                        <p class="text-sm font-medium ${r.status === 'success' ? 'text-green-800 dark:text-green-200' : 'text-red-800 dark:text-red-200'} truncate">${label}</p>
                         ${detail}
                     </div>`;
 
@@ -1135,7 +1209,7 @@
                     circle.className = 'w-10 h-10 mx-auto rounded-full bg-blue-500 flex items-center justify-center font-bold text-white mb-2 animate-pulse-slow';
                     circle.textContent = i;
                 } else {
-                    circle.className = 'w-10 h-10 mx-auto rounded-full bg-gray-200 flex items-center justify-center font-bold text-gray-500 mb-2';
+                    circle.className = 'w-10 h-10 mx-auto rounded-full bg-gray-200 dark:bg-gray-700 flex items-center justify-center font-bold text-gray-500 dark:text-gray-400 mb-2';
                     circle.textContent = i;
                 }
             }
@@ -1267,9 +1341,9 @@
 
                 // Variant colours
                 const variants = {
-                    info:    { icon: 'bg-blue-100',  iconColor: 'text-blue-600',  btn: 'bg-blue-600 hover:bg-blue-700'  },
-                    warning: { icon: 'bg-amber-100', iconColor: 'text-amber-600', btn: 'bg-amber-500 hover:bg-amber-600' },
-                    danger:  { icon: 'bg-red-100',   iconColor: 'text-red-600',   btn: 'bg-red-600 hover:bg-red-700'   },
+                    info:    { icon: 'bg-blue-100 dark:bg-blue-900/50',   iconColor: 'text-blue-600 dark:text-blue-400',   btn: 'bg-blue-600 hover:bg-blue-700'   },
+                    warning: { icon: 'bg-amber-100 dark:bg-amber-900/50', iconColor: 'text-amber-600 dark:text-amber-400', btn: 'bg-amber-500 hover:bg-amber-600' },
+                    danger:  { icon: 'bg-red-100 dark:bg-red-900/50',     iconColor: 'text-red-600 dark:text-red-400',     btn: 'bg-red-600 hover:bg-red-700'     },
                 };
                 const v = variants[variant] || variants.info;
 
@@ -1319,6 +1393,7 @@
         // ---------------------------------------------------------------------------
         // Boot
         // ---------------------------------------------------------------------------
+        syncThemeToggleUI();
         connectWebSocket();
 
         // Close modal on backdrop click
