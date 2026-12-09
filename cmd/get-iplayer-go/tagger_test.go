@@ -105,7 +105,7 @@ func TestTagMP4FileWritesMetadataAndPreservesSubtitles(t *testing.T) {
 
 	meta := &ProgrammeMetadata{
 		PID:            "m0012345",
-		ShowName:       "Death in Paradise",
+		ShowName:       "Example Show",
 		EpisodeTitle:   "Episode 1",
 		SeriesNum:      15,
 		EpisodeNum:     1,
@@ -142,9 +142,9 @@ func TestTagMP4FileWritesMetadataAndPreservesSubtitles(t *testing.T) {
 		"artist":        "BBC One",
 		"album_artist":  "BBC One",
 		"network":       "BBC One",
-		"album":         "Death in Paradise",
-		"show":          "Death in Paradise",
-		"grouping":      "Death in Paradise",
+		"album":         "Example Show",
+		"show":          "Example Show",
+		"grouping":      "Example Show",
 		"season_number": "15",
 		"disc":          "15",
 		"episode_sort":  "1",
