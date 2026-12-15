@@ -1,17 +1,18 @@
 # get-iplayer-go
 
-A high-performance Go rewrite of [get_iplayer](https://github.com/get-iplayer/get_iplayer) for downloading BBC iPlayer programmes. Available as both a command-line tool and a self-hosted web UI in a single binary.
+A high-performance Go rewrite of [get_iplayer](https://github.com/get-iplayer/get_iplayer) for downloading BBC iPlayer video programmes and BBC Sounds audio. Available as both a command-line tool and a self-hosted web UI in a single binary.
 
 ## Features
 
+- **BBC iPlayer & BBC Sounds support** — downloads TV programmes in up to 1080p MP4 and radio/podcasts in high-bitrate (up to 320 kbps) M4A
 - **Parallel audio, video & subtitle downloads** — all three streams download concurrently so subtitles never delay the critical path
-- **Automatic 1080p enhancement** — injects a true 1080p representation into streams where BBC only advertises up to 720p, with fallback if unavailable
-- **Full metadata tagging** — embeds title, show, series/episode numbers, channel, genre, synopsis, broadcast date, and thumbnail artwork into the MP4
+- **Automatic 1080p enhancement** — injects a true 1080p representation into video streams where BBC only advertises up to 720p, with fallback if unavailable
+- **Full metadata tagging** — embeds title, show, series/episode numbers, channel, genre, synopsis, broadcast date, and artwork (16:9 for MP4, square 1200×1200 for M4A)
 - **Subtitles** — where available, BBC captions are downloaded, converted from TTML to SRT (with colour tags preserved), and embedded in the MP4 as a selectable (non-default) `mov_text` track
-- **Human-readable filenames** — e.g. `Show.Name.S01E01.mp4`, falling back to PID if metadata is incomplete
-- **Season/series downloads** — paste a BBC iPlayer series URL to browse all episodes; select one, several, or the entire season; streams are pre-checked concurrently before any download begins
-- **Web UI** — modern single-page interface with real-time progress, cancel support, and mobile-responsive design
-- **Single binary** — no runtime dependencies beyond `ffmpeg`
+- **Human-readable filenames** — e.g. `Show.Name.S01E01.mp4` or `Radio.Show.Episode.Title.m4a`, with multi-tier fallback down to PID if metadata is incomplete
+- **Season/series & brand downloads** — paste a BBC iPlayer, BBC Sounds, or `/programmes/` brand/series URL (or bare brand/series PID) to browse episodes, switch seasons with the Season Explorer dropdown, and queue multiple episodes with concurrent preflight stream checks
+- **Web UI** — modern single-page interface with dark mode, real-time WebSocket progress, current-episode or full-queue cancel support, and mobile-responsive design
+- **Single binary** — no runtime dependencies beyond `ffmpeg` and `ffprobe`
 
 ## Prerequisites
 
@@ -47,11 +48,14 @@ docker build -f deploy/Dockerfile -t get-iplayer-go .
 ### Command line
 
 ```bash
-# Download by PID
+# Download by PID (iPlayer video or BBC Sounds audio)
 ./get-iplayer-go b0123456
 
-# Download from a URL
+# Download from an iPlayer URL
 ./get-iplayer-go https://www.bbc.co.uk/iplayer/episode/b0123456
+
+# Download audio from a BBC Sounds URL
+./get-iplayer-go https://www.bbc.co.uk/sounds/play/p0123456
 ```
 
 No flags are required — all features are enabled by default.
@@ -90,13 +94,14 @@ All done!
 
 Opens a web interface at `http://localhost:7373` with:
 
-- **Single episode** — paste a PID or episode URL, confirm the stream details, and download
-- **Full season** — paste a series URL (`.../iplayer/episodes/...`) to get a browsable episode list with thumbnails and synopses
+- **Single episode** — paste an iPlayer or BBC Sounds URL (or PID), confirm the stream details, and download
+- **Brands & series** — paste an iPlayer series URL (`.../iplayer/episodes/...`), BBC Sounds brand/series URL (`.../sounds/brand/...`, `.../sounds/series/...`), `/programmes/...` URL, or bare brand/series PID to get a browsable episode list with thumbnails and synopses
+  - Switch seasons directly via the Season Explorer dropdown when available
   - Tick any combination of episodes, or use **Select All**
   - Streams are resolved concurrently up front — unavailable episodes are flagged before anything downloads
-  - Episodes download sequentially with an overall queue progress bar alongside the per-episode audio/video bars
+  - Episodes download sequentially with an overall queue progress bar alongside per-episode progress (3-step Audio/Video/Mux for video, 2-step Audio/Finalizing for BBC Sounds)
   - A summary card at the end lists every episode with its filename and file size, or the reason it failed
-- Real-time WebSocket progress, cancel support, and step-by-step status throughout
+- Real-time WebSocket progress, light/dark mode toggle, cancel support (current episode or entire queue), and step-by-step status throughout
 
 ### Docker
 
@@ -132,7 +137,7 @@ A typical one-hour BBC programme downloads in around 30–45 seconds on a good c
 
 ## Troubleshooting
 
-**Programme not found** — verify the PID is correct and the programme is available on iPlayer; some content is geo-restricted to the UK.
+**Programme not found** — verify the PID is correct and the programme is available on iPlayer or BBC Sounds; some content is geo-restricted to the UK. Live BBC Sounds radio streams (`/sounds/play/live:...`) are not supported — use on-demand episode, brand, or series URLs/PIDs.
 
 **Metadata tagging fails** — ensure `ffmpeg` is installed and on your PATH; the download will still succeed and only the tags will be missing.
 
@@ -190,7 +195,7 @@ get-iplayer-go/
 │       ├── download_manager.go   # Web UI download manager with WebSocket support
 │       ├── websocket_handler.go  # WebSocket connection management
 │       ├── progress.go           # ffmpeg output parsing, stall detection
-│       ├── tagger.go             # MP4 metadata and thumbnail embedding
+│       ├── tagger.go             # MP4/M4A metadata and artwork embedding
 │       └── templates/
 │           └── index.html        # Single-page web interface
 └── deploy/
