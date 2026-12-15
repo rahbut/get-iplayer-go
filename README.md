@@ -10,6 +10,7 @@ A high-performance Go rewrite of [get_iplayer](https://github.com/get-iplayer/ge
 - **Full metadata tagging** — embeds title, show, series/episode numbers, channel, genre, synopsis, broadcast date, and artwork (16:9 for MP4, square 1200×1200 for M4A)
 - **Subtitles** — where available, BBC captions are downloaded, converted from TTML to SRT (with colour tags preserved), and embedded in the MP4 as a selectable (non-default) `mov_text` track
 - **Human-readable filenames** — e.g. `Show.Name.S01E01.mp4` or `Radio.Show.Episode.Title.m4a`, with multi-tier fallback down to PID if metadata is incomplete
+- **Live search & discovery** — search BBC iPlayer and BBC Sounds together by name from the Web UI (with inline TV/Radio filtering and **I'm Feeling Lucky**) or non-interactively from the CLI (`search` and `episodes` subcommands with `-json` and `-q` for scripting)
 - **Season/series & brand downloads** — paste a BBC iPlayer, BBC Sounds, or `/programmes/` brand/series URL (or bare brand/series PID) to browse episodes, switch seasons with the Season Explorer dropdown, and queue multiple episodes with concurrent preflight stream checks
 - **Web UI** — modern single-page interface with dark mode, real-time WebSocket progress, current-episode or full-queue cancel support, and mobile-responsive design
 - **Single binary** — no runtime dependencies beyond `ffmpeg` and `ffprobe`
@@ -56,6 +57,16 @@ docker build -f deploy/Dockerfile -t get-iplayer-go .
 
 # Download audio from a BBC Sounds URL
 ./get-iplayer-go https://www.bbc.co.uk/sounds/play/p0123456
+
+# Search BBC iPlayer & BBC Sounds (non-interactive)
+./get-iplayer-go search "example show"
+./get-iplayer-go search -type radio -limit 10 "example radio"
+
+# List episodes for a brand/series PID or URL (non-interactive)
+./get-iplayer-go episodes b0123456
+
+# Pipeable scripting example (-q prints bare PIDs; -json outputs full JSON)
+./get-iplayer-go search -type tv -q "example show" | head -n 1 | xargs ./get-iplayer-go episodes -q | head -n 1 | xargs ./get-iplayer-go
 ```
 
 No flags are required — all features are enabled by default.
@@ -94,6 +105,7 @@ All done!
 
 Opens a web interface at `http://localhost:7373` with:
 
+- **Unified search & direct input** — type a programme name to search BBC iPlayer and BBC Sounds together (with inline **All / TV / Radio** filtering and click-through to episodes), paste any URL or PID to jump straight in, or click **I'm Feeling Lucky** (opens the top search match, or picks a random popular iPlayer programme when empty)
 - **Single episode** — paste an iPlayer or BBC Sounds URL (or PID), confirm the stream details, and download
 - **Brands & series** — paste an iPlayer series URL (`.../iplayer/episodes/...`), BBC Sounds brand/series URL (`.../sounds/brand/...`, `.../sounds/series/...`), `/programmes/...` URL, or bare brand/series PID to get a browsable episode list with thumbnails and synopses
   - Switch seasons directly via the Season Explorer dropdown when available
@@ -188,6 +200,7 @@ get-iplayer-go/
 │   └── get-iplayer-go/
 │       ├── main.go               # Entry point, CLI and web server
 │       ├── pid_resolver.go       # PID extraction from URLs and strings
+│       ├── search.go             # Live BBC iPlayer & BBC Sounds search and Feeling Lucky
 │       ├── stream_finder.go      # BBC API, stream discovery, 1080p synthesis
 │       ├── dash_downloader.go    # DASH/MPD parsing, concurrent segment downloads
 │       ├── downloader.go         # Download orchestration, validation, muxing

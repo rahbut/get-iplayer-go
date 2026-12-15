@@ -108,6 +108,21 @@
             cursor: default;
         }
 
+        .search-card {
+            cursor: pointer;
+            transition: box-shadow 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+        }
+
+        .search-card:hover {
+            border-color: #3b82f6;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.08);
+        }
+
+        html.dark .search-card:hover {
+            border-color: #60a5fa;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.35);
+        }
+
         /* Confirmation modal */
         #confirmModal {
             transition: opacity 0.2s ease;
@@ -169,34 +184,92 @@
             <!-- Input Section -->
             <div id="inputSection" class="mb-6">
                 <label for="input" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                    BBC iPlayer / BBC Sounds URL or PID (episode, series, or brand)
+                    Search BBC iPlayer &amp; Sounds, or paste a URL / PID
                 </label>
-                <div class="flex gap-3">
+                <div class="flex flex-col sm:flex-row gap-3">
                     <input 
                         type="text" 
                         id="input" 
-                        placeholder="Paste an iPlayer, Sounds, or programmes URL, or a PID (e.g. b0123456)"
+                        placeholder="Search programmes, or paste a URL / PID (e.g. b0123456)"
+                        oninput="updateSubmitButtonLabel()"
                         class="flex-1 px-4 py-3 bg-white dark:bg-gray-900 border border-gray-300 dark:border-gray-600 text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition"
                     />
-                    <button 
-                        id="processBtn"
-                        onclick="processInput()"
-                        class="px-8 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 focus:ring-4 focus:ring-blue-200 dark:focus:ring-blue-900 transition font-medium"
-                    >
-                        Process
-                    </button>
+                    <div class="flex gap-2">
+                        <button 
+                            id="processBtn"
+                            onclick="submitInput()"
+                            class="flex-1 sm:flex-none px-7 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 focus:ring-4 focus:ring-blue-200 dark:focus:ring-blue-900 transition font-medium"
+                        >
+                            Search
+                        </button>
+                        <button
+                            id="luckyBtn"
+                            type="button"
+                            onclick="feelingLucky()"
+                            title="Jump to the top match, or pick a random popular programme when empty"
+                            class="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 py-3 bg-gray-100 dark:bg-gray-700/80 text-gray-700 dark:text-gray-200 border border-gray-200 dark:border-gray-600 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-700 focus:ring-4 focus:ring-gray-200 dark:focus:ring-gray-800 transition font-medium whitespace-nowrap"
+                        >
+                            <svg class="w-4 h-4 text-amber-500 dark:text-amber-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z" />
+                            </svg>
+                            <span>I'm Feeling Lucky</span>
+                        </button>
+                    </div>
                 </div>
                 <p class="text-xs text-gray-500 dark:text-gray-400 mt-2">
-                    Accepts single episodes, series/brand URLs (<span class="font-mono">/iplayer/episodes/…</span>, <span class="font-mono">/sounds/play/…</span>, <span class="font-mono">/sounds/brand/…</span>, <span class="font-mono">/programmes/…</span>), or bare 8-character PIDs.
+                    Search by name across iPlayer &amp; Sounds, paste any <span class="font-mono">/iplayer/…</span>, <span class="font-mono">/sounds/…</span>, <span class="font-mono">/programmes/…</span> URL or 8-char PID, or click <strong>I'm Feeling Lucky</strong>.
                 </p>
                 <p id="inputError" class="text-red-500 dark:text-red-400 text-sm mt-2 hidden"></p>
+            </div>
+
+            <!-- Inline Search Results Section (sits directly under the search bar for refinement) -->
+            <div id="searchSection" class="hidden animate-slide-in border-t border-gray-100 dark:border-gray-700 pt-5">
+                <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <div class="inline-flex rounded-lg bg-gray-100 dark:bg-gray-900 p-1 border border-gray-200 dark:border-gray-700" role="group" aria-label="Filter search results">
+                            <button type="button" data-filter="all" onclick="setSearchFilter('all')" class="search-filter-btn px-3 py-1 text-xs font-semibold rounded-md transition">
+                                All
+                            </button>
+                            <button type="button" data-filter="tv" onclick="setSearchFilter('tv')" class="search-filter-btn px-3 py-1 text-xs font-semibold rounded-md transition">
+                                TV (iPlayer)
+                            </button>
+                            <button type="button" data-filter="radio" onclick="setSearchFilter('radio')" class="search-filter-btn px-3 py-1 text-xs font-semibold rounded-md transition">
+                                Radio (Sounds)
+                            </button>
+                        </div>
+                        <span id="searchSummary" class="text-xs text-gray-500 dark:text-gray-400"></span>
+                    </div>
+                    <button
+                        type="button"
+                        onclick="clearSearchResults()"
+                        class="text-xs font-medium text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 transition"
+                    >
+                        Clear results
+                    </button>
+                </div>
+
+                <!-- Inline search spinner -->
+                <div id="searchLoading" class="hidden flex items-center justify-center py-10">
+                    <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 dark:border-blue-400"></div>
+                    <span class="ml-3 text-sm text-gray-600 dark:text-gray-300">Searching BBC iPlayer &amp; Sounds…</span>
+                </div>
+
+                <!-- Empty state -->
+                <div id="searchEmpty" class="hidden text-center py-10">
+                    <p id="searchEmptyText" class="text-sm text-gray-500 dark:text-gray-400"></p>
+                </div>
+
+                <!-- Results grid -->
+                <div id="searchResultsList" class="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-[60vh] overflow-y-auto custom-scrollbar pr-1 pb-2">
+                    <!-- Search result cards injected here -->
+                </div>
             </div>
 
             <!-- Loading State -->
             <div id="loadingState" class="hidden">
                 <div class="flex items-center justify-center py-8">
                     <div class="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 dark:border-blue-400"></div>
-                    <span class="ml-4 text-gray-600 dark:text-gray-300">Processing...</span>
+                    <span id="loadingText" class="ml-4 text-gray-600 dark:text-gray-300">Processing...</span>
                 </div>
             </div>
 
@@ -233,7 +306,8 @@
                     <!-- Action bar -->
                     <div class="flex items-center justify-between mt-6">
                         <button
-                            onclick="resetForm()"
+                            id="seriesBackBtn"
+                            onclick="handleBackFromDetails()"
                             class="px-6 py-2 bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-200 rounded-lg hover:bg-gray-300 dark:hover:bg-gray-600 transition font-medium"
                         >
                             Back
@@ -270,13 +344,23 @@
                         </div>
                     </div>
 
-                    <button 
-                        id="downloadBtn"
-                        onclick="startDownload()"
-                        class="w-full py-4 bg-gradient-to-r from-green-500 to-green-600 text-white rounded-lg hover:from-green-600 hover:to-green-700 focus:ring-4 focus:ring-green-200 dark:focus:ring-green-900 transition font-semibold text-lg shadow-lg"
-                    >
-                        Download Now
-                    </button>
+                    <div class="flex items-center gap-3">
+                        <button
+                            id="streamBackBtn"
+                            type="button"
+                            onclick="handleBackFromDetails()"
+                            class="px-6 py-4 bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-200 rounded-lg hover:bg-gray-300 dark:hover:bg-gray-600 transition font-medium"
+                        >
+                            Back
+                        </button>
+                        <button 
+                            id="downloadBtn"
+                            onclick="startDownload()"
+                            class="flex-1 py-4 bg-gradient-to-r from-green-500 to-green-600 text-white rounded-lg hover:from-green-600 hover:to-green-700 focus:ring-4 focus:ring-green-200 dark:focus:ring-green-900 transition font-semibold text-lg shadow-lg"
+                        >
+                            Download Now
+                        </button>
+                    </div>
                 </div>
             </div>
 
@@ -397,7 +481,7 @@
                             </div>
                         </div>
                         <button 
-                            onclick="resetForm()"
+                            onclick="handleBackFromDetails()"
                             class="mt-4 px-6 py-2 bg-white dark:bg-gray-800 border border-red-300 dark:border-red-800 text-red-700 dark:text-red-300 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/50 transition font-medium"
                         >
                             Try Again
@@ -483,6 +567,46 @@
         let isQueueMode       = false;    // false = single direct-PID download
         let cancelEntireQueue = false;    // true when user chooses "Cancel all" during a queue
 
+        // Search state
+        const PID_REGEX       = /^[b-df-hj-np-tv-z0-9]{8,}$/;
+        let searchFilter      = 'all';    // 'all' | 'tv' | 'radio'
+        let lastSearchQuery   = '';
+        let lastSearchResults = [];
+        let returnToSearch    = false;    // true when user navigated to details from search results
+        let activeSearchSeq   = 0;        // guards against out-of-order search responses
+
+        function isDirectPIDOrURL(value) {
+            const trimmed = String(value || '').trim();
+            if (!trimmed) return false;
+            return /^https?:\/\//i.test(trimmed) || PID_REGEX.test(trimmed);
+        }
+
+        function updateSubmitButtonLabel() {
+            const input = document.getElementById('input');
+            const btn   = document.getElementById('processBtn');
+            if (!input || !btn) return;
+            btn.textContent = isDirectPIDOrURL(input.value) ? 'Process' : 'Search';
+        }
+
+        function syncSearchFilterUI() {
+            document.querySelectorAll('.search-filter-btn').forEach(btn => {
+                const active = btn.getAttribute('data-filter') === searchFilter;
+                if (active) {
+                    btn.className = 'search-filter-btn px-3 py-1 text-xs font-semibold rounded-md transition bg-white dark:bg-gray-700 text-blue-600 dark:text-blue-300 shadow-sm';
+                } else {
+                    btn.className = 'search-filter-btn px-3 py-1 text-xs font-semibold rounded-md transition text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200';
+                }
+            });
+        }
+
+        function updateBackButtons() {
+            const label = (returnToSearch && lastSearchResults.length > 0) ? 'Back to results' : 'Back';
+            const seriesBack = document.getElementById('seriesBackBtn');
+            const streamBack = document.getElementById('streamBackBtn');
+            if (seriesBack) seriesBack.textContent = label;
+            if (streamBack) streamBack.textContent = label;
+        }
+
         function escapeHtml(value) {
             return String(value || '')
                 .replace(/&/g, '&amp;')
@@ -515,17 +639,242 @@
         }
 
         // ---------------------------------------------------------------------------
-        // Process a raw PID or episode URL (non-series path)
+        // Smart submit: URL / PID goes straight to /process; plain text searches BBC
         // ---------------------------------------------------------------------------
-        async function processInput() {
-            const input = document.getElementById('input').value.trim();
-            if (!input) {
-                showError('Please enter a PID or URL');
+        function submitInput() {
+            const raw = document.getElementById('input').value.trim();
+            if (!raw) {
+                showError('Please enter a search term, BBC URL, or PID');
+                return;
+            }
+            if (isDirectPIDOrURL(raw)) {
+                returnToSearch = false;
+                processInput(raw, false);
+            } else {
+                runSearch(raw, searchFilter);
+            }
+        }
+
+        async function feelingLucky() {
+            const raw = document.getElementById('input').value.trim();
+            if (isDirectPIDOrURL(raw)) {
+                returnToSearch = false;
+                processInput(raw, false);
                 return;
             }
 
             hideError();
-            showLoading();
+            returnToSearch = false;
+            showLoading(raw ? `Finding top match for "${raw}"…` : 'Picking a popular programme…');
+
+            try {
+                const params = new URLSearchParams();
+                if (raw) {
+                    params.set('q', raw);
+                    params.set('type', searchFilter);
+                }
+                const response = await fetch(`/lucky?${params.toString()}`);
+                const data = await response.json();
+
+                if (!response.ok || data.error || !data.result || !data.result.pid) {
+                    showError(data.error || 'Could not find a programme to open');
+                    hideLoading();
+                    return;
+                }
+
+                const picked = data.result;
+                const label = picked.title ? `Loading "${picked.title}"…` : 'Loading programme…';
+                await processInput(picked.pid, false, label);
+            } catch (error) {
+                showError(`Error: ${error.message}`);
+                hideLoading();
+            }
+        }
+
+        // ---------------------------------------------------------------------------
+        // Live Search (inline under the search bar)
+        // ---------------------------------------------------------------------------
+        async function runSearch(query, filter) {
+            const trimmed = String(query || '').trim();
+            if (!trimmed) return;
+
+            hideError();
+            hideAllSections();
+            document.getElementById('inputSection').classList.remove('hidden');
+
+            const searchSection = document.getElementById('searchSection');
+            const loadingEl     = document.getElementById('searchLoading');
+            const emptyEl       = document.getElementById('searchEmpty');
+            const listEl        = document.getElementById('searchResultsList');
+            const summaryEl     = document.getElementById('searchSummary');
+
+            searchFilter    = filter || 'all';
+            lastSearchQuery = trimmed;
+            syncSearchFilterUI();
+
+            searchSection.classList.remove('hidden');
+            loadingEl.classList.remove('hidden');
+            emptyEl.classList.add('hidden');
+            listEl.innerHTML = '';
+            summaryEl.textContent = '';
+
+            const seq = ++activeSearchSeq;
+
+            try {
+                const params = new URLSearchParams({
+                    q: trimmed,
+                    type: searchFilter,
+                });
+                const response = await fetch(`/search?${params.toString()}`);
+                const data = await response.json();
+
+                // Ignore stale responses if the user triggered a newer search
+                if (seq !== activeSearchSeq) return;
+
+                loadingEl.classList.add('hidden');
+
+                if (!response.ok || data.error) {
+                    searchSection.classList.add('hidden');
+                    showError(data.error || 'Search failed');
+                    return;
+                }
+
+                lastSearchResults = Array.isArray(data.results) ? data.results : [];
+                renderSearchResults();
+            } catch (error) {
+                if (seq !== activeSearchSeq) return;
+                loadingEl.classList.add('hidden');
+                searchSection.classList.add('hidden');
+                showError(`Search error: ${error.message}`);
+            }
+        }
+
+        function setSearchFilter(filter) {
+            if (searchFilter === filter && lastSearchResults.length > 0) return;
+            searchFilter = filter;
+            syncSearchFilterUI();
+            const currentInput = document.getElementById('input').value.trim();
+            const q = (!isDirectPIDOrURL(currentInput) && currentInput) ? currentInput : lastSearchQuery;
+            if (q) {
+                runSearch(q, searchFilter);
+            }
+        }
+
+        function renderSearchResults() {
+            const listEl    = document.getElementById('searchResultsList');
+            const emptyEl   = document.getElementById('searchEmpty');
+            const emptyText = document.getElementById('searchEmptyText');
+            const summaryEl = document.getElementById('searchSummary');
+
+            listEl.innerHTML = '';
+
+            const count = lastSearchResults.length;
+            if (count === 0) {
+                summaryEl.textContent = `0 results for "${lastSearchQuery}"`;
+                emptyText.textContent = `No programmes found for "${lastSearchQuery}". Try another spelling or switch the TV / Radio filter.`;
+                emptyEl.classList.remove('hidden');
+                return;
+            }
+
+            emptyEl.classList.add('hidden');
+            summaryEl.textContent = `${count} ${count === 1 ? 'result' : 'results'} for "${lastSearchQuery}"`;
+
+            lastSearchResults.forEach(item => {
+                const card = document.createElement('button');
+                card.type = 'button';
+                card.className = 'search-card text-left w-full bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 rounded-xl p-3.5 flex gap-3.5 items-start';
+                card.onclick = () => selectSearchResult(item);
+
+                const isRadio = item.media_type === 'radio';
+                const mediaBadge = isRadio
+                    ? `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-300">Sounds</span>`
+                    : `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-pink-100 dark:bg-pink-900/40 text-pink-800 dark:text-pink-300">iPlayer</span>`;
+
+                const metaParts = [];
+                if (item.channel) metaParts.push(item.channel);
+                if (item.kind === 'show' && item.episode_count > 1) {
+                    metaParts.push(`${item.episode_count} episodes`);
+                } else if (item.kind === 'show') {
+                    metaParts.push('Show');
+                } else {
+                    metaParts.push('Episode');
+                }
+
+                const thumbHtml = item.image_url
+                    ? `<img src="${escapeHtml(item.image_url)}" alt="" loading="lazy" class="w-24 sm:w-28 h-16 object-cover rounded-lg flex-shrink-0 bg-gray-100 dark:bg-gray-800" />`
+                    : `<div class="w-24 sm:w-28 h-16 rounded-lg flex-shrink-0 bg-gray-100 dark:bg-gray-800 flex items-center justify-center text-xs text-gray-400">${isRadio ? 'Audio' : 'TV'}</div>`;
+
+                const subtitleHtml = (item.subtitle && item.subtitle.toLowerCase() !== (item.title || '').toLowerCase())
+                    ? `<p class="text-xs font-medium text-blue-600 dark:text-blue-400 truncate mt-0.5">${escapeHtml(item.subtitle)}</p>`
+                    : '';
+
+                const synopsisHtml = item.synopsis
+                    ? `<p class="text-xs text-gray-500 dark:text-gray-400 line-clamp-2 mt-1">${escapeHtml(item.synopsis)}</p>`
+                    : '';
+
+                card.innerHTML = `
+                    ${thumbHtml}
+                    <div class="flex-1 min-w-0">
+                        <div class="flex items-center gap-1.5 flex-wrap mb-1">
+                            ${mediaBadge}
+                            <span class="text-[11px] text-gray-500 dark:text-gray-400 truncate">${escapeHtml(metaParts.join(' · '))}</span>
+                        </div>
+                        <h4 class="font-semibold text-sm text-gray-800 dark:text-gray-100 truncate">${escapeHtml(item.title || item.pid)}</h4>
+                        ${subtitleHtml}
+                        ${synopsisHtml}
+                    </div>
+                `;
+
+                listEl.appendChild(card);
+            });
+        }
+
+        function selectSearchResult(item) {
+            if (!item || !item.pid) return;
+            returnToSearch = true;
+            const label = item.title ? `Loading "${item.title}"…` : 'Processing…';
+            processInput(item.pid, true, label);
+        }
+
+        function clearSearchResults() {
+            activeSearchSeq++;
+            lastSearchQuery   = '';
+            lastSearchResults = [];
+            returnToSearch    = false;
+            document.getElementById('searchSection').classList.add('hidden');
+            document.getElementById('searchResultsList').innerHTML = '';
+            document.getElementById('input').value = '';
+            updateSubmitButtonLabel();
+            hideError();
+            document.getElementById('input').focus();
+        }
+
+        function handleBackFromDetails() {
+            if (returnToSearch && lastSearchResults.length > 0) {
+                hideAllSections();
+                hideError();
+                document.getElementById('inputSection').classList.remove('hidden');
+                document.getElementById('searchSection').classList.remove('hidden');
+                syncSearchFilterUI();
+                updateSubmitButtonLabel();
+                return;
+            }
+            resetForm();
+        }
+
+        // ---------------------------------------------------------------------------
+        // Process a raw PID or URL (single episode or series)
+        // ---------------------------------------------------------------------------
+        async function processInput(explicitInput = null, fromSearch = false, loadingMsg = 'Processing...') {
+            const input = (explicitInput !== null ? String(explicitInput) : document.getElementById('input').value).trim();
+            if (!input) {
+                showError('Please enter a search term, BBC URL, or PID');
+                return;
+            }
+
+            returnToSearch = !!fromSearch;
+            hideError();
+            showLoading(loadingMsg);
 
             try {
                 const formData = new FormData();
@@ -546,6 +895,7 @@
                     seriesSlices   = data.series_slices    || [];
                     currentSliceID = data.current_slice_id || '';
                     seriesEpisodes = data.series_episodes  || [];
+                    updateBackButtons();
                     renderSeries(seriesEpisodes);
                     return;
                 }
@@ -566,6 +916,7 @@
                     thumbnail:    data.thumbnail    || ''
                 };
 
+                updateBackButtons();
                 showStreamInfo();
             } catch (error) {
                 showError(`Error: ${error.message}`);
@@ -1297,7 +1648,7 @@
         // UI state management
         // ---------------------------------------------------------------------------
         const ALL_SECTIONS = [
-            'loadingState', 'seriesSection', 'streamInfo',
+            'searchSection', 'loadingState', 'seriesSection', 'streamInfo',
             'progressSection', 'summarySection', 'errorSection'
         ];
 
@@ -1305,9 +1656,11 @@
             ALL_SECTIONS.forEach(id => document.getElementById(id).classList.add('hidden'));
         }
 
-        function showLoading() {
+        function showLoading(message = 'Processing...') {
             document.getElementById('inputSection').classList.add('hidden');
             hideAllSections();
+            const loadingText = document.getElementById('loadingText');
+            if (loadingText) loadingText.textContent = message;
             document.getElementById('loadingState').classList.remove('hidden');
         }
 
@@ -1379,6 +1732,7 @@
             document.getElementById('input').value = '';
 
             // Reset state
+            activeSearchSeq++;
             currentPID        = null;
             currentStreamData = null;
             currentMediaType  = 'video';
@@ -1395,13 +1749,20 @@
             queueIndex        = 0;
             isQueueMode       = false;
             cancelEntireQueue = false;
+            lastSearchQuery   = '';
+            lastSearchResults = [];
+            returnToSearch    = false;
+            searchFilter      = 'all';
 
             // Reset Download Selected button handler in case it was swapped
             const btn = document.getElementById('downloadSelectedBtn');
             btn.onclick = startQueueDownload;
 
             hideAllSections();
+            document.getElementById('searchResultsList').innerHTML = '';
             document.getElementById('inputSection').classList.remove('hidden');
+            syncSearchFilterUI();
+            updateSubmitButtonLabel();
             hideError();
         }
 
@@ -1480,14 +1841,16 @@
         // ---------------------------------------------------------------------------
         // Enter key on input
         // ---------------------------------------------------------------------------
-        document.getElementById('input').addEventListener('keypress', (e) => {
-            if (e.key === 'Enter') processInput();
+        document.getElementById('input').addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') submitInput();
         });
 
         // ---------------------------------------------------------------------------
         // Boot
         // ---------------------------------------------------------------------------
         syncThemeToggleUI();
+        syncSearchFilterUI();
+        updateSubmitButtonLabel();
         connectWebSocket();
 
         // Close modal on backdrop click

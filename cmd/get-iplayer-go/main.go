@@ -6,11 +6,15 @@ import (
 	"flag"
 	"fmt"
 	"html/template"
+	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"text/tabwriter"
 )
 
 //go:embed templates/*
@@ -34,31 +38,207 @@ func getDownloadPath(filename string) string {
 	return filepath.Join("downloads", filename)
 }
 
-func main() {
-	flag.Parse()
+func printUsage() {
+	fmt.Println("Usage: get-iplayer-go <PID or URL>")
+	fmt.Println("       get-iplayer-go search [options] <query>")
+	fmt.Println("       get-iplayer-go episodes [options] <PID or URL>")
+	fmt.Println("       get-iplayer-go web")
+	fmt.Println("")
+	fmt.Println("Commands:")
+	fmt.Println("  <PID or URL>  Download an episode by PID or BBC iPlayer/Sounds URL.")
+	fmt.Println("  search        Search BBC iPlayer & BBC Sounds (non-interactive).")
+	fmt.Println("  episodes      List episodes for a brand/series PID or URL (non-interactive).")
+	fmt.Println("  web           Start the web server interface.")
+}
 
+func main() {
+	if len(os.Args) < 2 {
+		printUsage()
+		os.Exit(1)
+	}
+
+	switch os.Args[1] {
+	case "-h", "--help", "help":
+		printUsage()
+		return
+	case "web":
+		startWebServer()
+		return
+	case "search":
+		runSearchCLI(os.Args[2:])
+		return
+	case "episodes":
+		runEpisodesCLI(os.Args[2:])
+		return
+	}
+
+	flag.Parse()
 	args := flag.Args()
 	if len(args) < 1 {
-		fmt.Println("Usage: get-iplayer-go <PID or URL>")
-		fmt.Println("       get-iplayer-go web")
-		fmt.Println("")
-		fmt.Println("  <PID or URL>: The episode PID or URL to download.")
-		fmt.Println("  web: Start the web server interface.")
-		fmt.Println("\nOptions:")
-		flag.PrintDefaults()
+		printUsage()
 		os.Exit(1)
 	}
 
 	input := args[0]
-
-	// Check if user wants web mode
-	if input == "web" {
-		startWebServer()
-		return
-	}
-
 	fmt.Printf("get-iplayer-go %s (%s)\n", Version, BuildTime)
 	runCLI(input)
+}
+
+func writeSearchResults(w io.Writer, results []SearchResult, asJSON, quiet bool) error {
+	if asJSON {
+		if results == nil {
+			results = []SearchResult{}
+		}
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(results)
+	}
+	if quiet {
+		for _, r := range results {
+			fmt.Fprintln(w, r.PID)
+		}
+		return nil
+	}
+	if len(results) == 0 {
+		fmt.Fprintln(w, "No results found.")
+		return nil
+	}
+
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "PID\tTYPE\tKIND\tEPS\tCHANNEL\tTITLE")
+	for _, r := range results {
+		eps := "-"
+		if r.EpisodeCount > 0 {
+			eps = strconv.Itoa(r.EpisodeCount)
+		}
+		channel := r.Channel
+		if channel == "" {
+			channel = "-"
+		}
+		title := r.Title
+		if r.Subtitle != "" && !strings.EqualFold(r.Title, r.Subtitle) {
+			title = fmt.Sprintf("%s — %s", r.Title, r.Subtitle)
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", r.PID, r.MediaType, r.Kind, eps, channel, title)
+	}
+	return tw.Flush()
+}
+
+func writeSeriesEpisodes(w io.Writer, series *SeriesResult, asJSON, quiet bool) error {
+	if asJSON {
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(series)
+	}
+	if quiet {
+		for _, ep := range series.Episodes {
+			fmt.Fprintln(w, ep.ID)
+		}
+		return nil
+	}
+
+	if series.Title != "" {
+		fmt.Fprintln(w, series.Title)
+	}
+	if len(series.Slices) > 1 {
+		sliceLabels := make([]string, 0, len(series.Slices))
+		for _, s := range series.Slices {
+			label := fmt.Sprintf("%s (%s)", s.Title, s.ID)
+			if s.ID == series.CurrentSliceID {
+				label += " *"
+			}
+			sliceLabels = append(sliceLabels, label)
+		}
+		fmt.Fprintf(w, "Seasons: %s\n", strings.Join(sliceLabels, ", "))
+	}
+	if series.Title != "" || len(series.Slices) > 1 {
+		fmt.Fprintln(w)
+	}
+
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "PID\tTITLE\tSUBTITLE")
+	for _, ep := range series.Episodes {
+		fmt.Fprintf(tw, "%s\t%s\t%s\n", ep.ID, ep.Title, ep.Subtitle)
+	}
+	return tw.Flush()
+}
+
+func runSearchCLI(args []string) {
+	fs := flag.NewFlagSet("search", flag.ExitOnError)
+	mediaType := fs.String("type", "all", "Filter by media type: all, tv, or radio")
+	limit := fs.Int("limit", defaultSearchLimit, "Maximum number of results to return")
+	asJSON := fs.Bool("json", false, "Output results as JSON")
+	quiet := fs.Bool("q", false, "Output only PIDs, one per line")
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, "Usage: get-iplayer-go search [options] <query>")
+		fmt.Fprintln(os.Stderr, "\nOptions:")
+		fs.PrintDefaults()
+	}
+
+	_ = fs.Parse(args)
+	query := strings.TrimSpace(strings.Join(fs.Args(), " "))
+	if query == "" {
+		fs.Usage()
+		os.Exit(1)
+	}
+
+	results, err := SearchBBC(query, *mediaType, *limit)
+	if err != nil {
+		log.Fatalf("Search error: %v", err)
+	}
+
+	if err := writeSearchResults(os.Stdout, results, *asJSON, *quiet); err != nil {
+		log.Fatalf("Output error: %v", err)
+	}
+}
+
+func runEpisodesCLI(args []string) {
+	fs := flag.NewFlagSet("episodes", flag.ExitOnError)
+	season := fs.String("season", "", "Optional iPlayer season/slice ID to load")
+	asJSON := fs.Bool("json", false, "Output episodes as JSON")
+	quiet := fs.Bool("q", false, "Output only episode PIDs, one per line")
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, "Usage: get-iplayer-go episodes [options] <PID or URL>")
+		fmt.Fprintln(os.Stderr, "\nOptions:")
+		fs.PrintDefaults()
+	}
+
+	_ = fs.Parse(args)
+	if fs.NArg() < 1 {
+		fs.Usage()
+		os.Exit(1)
+	}
+
+	input := strings.TrimSpace(fs.Arg(0))
+	series, isSeries, pid, pidType, _, err := TryFetchSeries(input)
+	if err != nil {
+		log.Fatalf("Error fetching episodes: %v", err)
+	}
+	if !isSeries {
+		log.Fatalf("PID %s is a '%s', not a brand or series. Download it directly with: get-iplayer-go %s", pid, pidType, pid)
+	}
+	if series == nil || len(series.Episodes) == 0 {
+		log.Fatalf("No episodes found for %s", input)
+	}
+
+	if targetSeason := strings.TrimSpace(*season); targetSeason != "" && targetSeason != series.CurrentSliceID {
+		if series.BaseURL == "" {
+			log.Fatalf("Season selection is not available for %s", input)
+		}
+		seasonURL := fmt.Sprintf("%s?seriesId=%s", series.BaseURL, url.QueryEscape(targetSeason))
+		seasonSeries, fetchErr := FetchSeriesResult(seasonURL)
+		if fetchErr != nil {
+			log.Fatalf("Error fetching season %q: %v", targetSeason, fetchErr)
+		}
+		if seasonSeries.Title == "" {
+			seasonSeries.Title = series.Title
+		}
+		series = seasonSeries
+	}
+
+	if err := writeSeriesEpisodes(os.Stdout, series, *asJSON, *quiet); err != nil {
+		log.Fatalf("Output error: %v", err)
+	}
 }
 
 func runCLI(input string) {
@@ -69,6 +249,9 @@ func runCLI(input string) {
 
 	pid, err := ResolvePID(input)
 	if err != nil {
+		if !strings.HasPrefix(strings.TrimSpace(input), "http://") && !strings.HasPrefix(strings.TrimSpace(input), "https://") {
+			log.Fatalf("Error resolving PID: %v (to search by name, run: get-iplayer-go search %q)", err, input)
+		}
 		log.Fatalf("Error resolving PID: %v", err)
 	}
 	fmt.Printf("Resolved PID: %s\n", pid)
@@ -226,6 +409,8 @@ func startWebServer() {
 	}
 
 	http.HandleFunc("/", indexHandler)
+	http.HandleFunc("/search", searchHandler)
+	http.HandleFunc("/lucky", luckyHandler)
 	http.HandleFunc("/process", processHandler)
 	http.HandleFunc("/download", downloadHandler)
 	http.HandleFunc("/ws", HandleWebSocket)
@@ -255,6 +440,92 @@ func indexHandler(w http.ResponseWriter, r *http.Request) {
 	t.ExecuteTemplate(w, "index.html", PageData{
 		BuildTime: BuildTime,
 		Version:   Version,
+	})
+}
+
+func searchHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	if query == "" {
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"error": "Please enter a search term",
+		})
+		return
+	}
+
+	mediaType, err := normalizeSearchType(r.URL.Query().Get("type"))
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"error": err.Error(),
+		})
+		return
+	}
+	limit := defaultSearchLimit
+	if rawLimit := strings.TrimSpace(r.URL.Query().Get("limit")); rawLimit != "" {
+		if parsed, err := strconv.Atoi(rawLimit); err == nil && parsed > 0 {
+			if parsed > 50 {
+				parsed = 50
+			}
+			limit = parsed
+		}
+	}
+
+	results, err := SearchBBC(query, mediaType, limit)
+	if err != nil {
+		w.WriteHeader(http.StatusBadGateway)
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"error": fmt.Sprintf("Search failed: %v", err),
+		})
+		return
+	}
+	if results == nil {
+		results = []SearchResult{}
+	}
+
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"query":   query,
+		"type":    mediaType,
+		"results": results,
+	})
+}
+
+func luckyHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	mediaType, err := normalizeSearchType(r.URL.Query().Get("type"))
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"error": err.Error(),
+		})
+		return
+	}
+
+	result, err := FetchLuckyResult(query, mediaType)
+	if err != nil {
+		w.WriteHeader(http.StatusNotFound)
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"error": err.Error(),
+		})
+		return
+	}
+
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"result": result,
 	})
 }
 
