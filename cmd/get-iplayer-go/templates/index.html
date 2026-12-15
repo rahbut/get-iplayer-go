@@ -161,7 +161,7 @@
                 </svg>
             </button>
             <h1 class="text-4xl font-bold text-gray-800 dark:text-gray-100 mb-2">get-iplayer-go</h1>
-            <p class="text-gray-600 dark:text-gray-400">Download BBC iPlayer programmes in 1080p</p>
+            <p class="text-gray-600 dark:text-gray-400">Download BBC iPlayer programmes in 1080p &amp; BBC Sounds audio</p>
         </div>
 
         <!-- Main Card -->
@@ -169,13 +169,13 @@
             <!-- Input Section -->
             <div id="inputSection" class="mb-6">
                 <label for="input" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                    BBC iPlayer URL or PID (episode, series, or brand)
+                    BBC iPlayer / BBC Sounds URL or PID (episode, series, or brand)
                 </label>
                 <div class="flex gap-3">
                     <input 
                         type="text" 
                         id="input" 
-                        placeholder="Paste an iPlayer / programmes URL, or a PID (e.g. b0123456)"
+                        placeholder="Paste an iPlayer, Sounds, or programmes URL, or a PID (e.g. b0123456)"
                         class="flex-1 px-4 py-3 bg-white dark:bg-gray-900 border border-gray-300 dark:border-gray-600 text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition"
                     />
                     <button 
@@ -187,7 +187,7 @@
                     </button>
                 </div>
                 <p class="text-xs text-gray-500 dark:text-gray-400 mt-2">
-                    Accepts single episodes, series/brand URLs (<span class="font-mono">/iplayer/episodes/…</span>, <span class="font-mono">/programmes/…</span>), or bare 8-character PIDs.
+                    Accepts single episodes, series/brand URLs (<span class="font-mono">/iplayer/episodes/…</span>, <span class="font-mono">/sounds/play/…</span>, <span class="font-mono">/sounds/brand/…</span>, <span class="font-mono">/programmes/…</span>), or bare 8-character PIDs.
                 </p>
                 <p id="inputError" class="text-red-500 dark:text-red-400 text-sm mt-2 hidden"></p>
             </div>
@@ -311,14 +311,14 @@
                     <div class="flex justify-between mb-6">
                         <div id="step1" class="flex-1 text-center">
                             <div class="w-10 h-10 mx-auto rounded-full bg-gray-200 dark:bg-gray-700 flex items-center justify-center font-bold text-gray-500 dark:text-gray-400 mb-2">1</div>
-                            <p class="text-xs text-gray-600 dark:text-gray-400">Downloading</p>
+                            <p id="step1Label" class="text-xs text-gray-600 dark:text-gray-400">Downloading</p>
                         </div>
                         <div class="flex-1 border-t-2 border-gray-200 dark:border-gray-700 mt-5"></div>
                         <div id="step2" class="flex-1 text-center">
                             <div class="w-10 h-10 mx-auto rounded-full bg-gray-200 dark:bg-gray-700 flex items-center justify-center font-bold text-gray-500 dark:text-gray-400 mb-2">2</div>
-                            <p class="text-xs text-gray-600 dark:text-gray-400">Validating</p>
+                            <p id="step2Label" class="text-xs text-gray-600 dark:text-gray-400">Validating</p>
                         </div>
-                        <div class="flex-1 border-t-2 border-gray-200 dark:border-gray-700 mt-5"></div>
+                        <div id="step2Divider" class="flex-1 border-t-2 border-gray-200 dark:border-gray-700 mt-5"></div>
                         <div id="step3" class="flex-1 text-center">
                             <div class="w-10 h-10 mx-auto rounded-full bg-gray-200 dark:bg-gray-700 flex items-center justify-center font-bold text-gray-500 dark:text-gray-400 mb-2">3</div>
                             <p class="text-xs text-gray-600 dark:text-gray-400">Muxing</p>
@@ -338,7 +338,7 @@
                     </div>
 
                     <!-- Video Progress Bar -->
-                    <div class="mb-6">
+                    <div id="videoProgressSection" class="mb-6">
                         <div class="flex justify-between text-sm mb-2">
                             <span class="font-medium text-gray-700 dark:text-gray-200">Video</span>
                             <span id="videoProgress" class="text-gray-600 dark:text-gray-400">0%</span>
@@ -467,6 +467,7 @@
         let ws = null;
         let currentPID = null;
         let currentStreamData = null;
+        let currentMediaType = 'video';
 
         // Series / queue state
         let seriesEpisodes    = [];       // full episode list from server [{id, title, subtitle, synopsis, image_url}]
@@ -554,11 +555,12 @@
                 currentPID = data.pid;
                 currentStreamData = {
                     pid:          data.pid,
-                    url:          data.url,
-                    audioUrl:     data.audio_url   || '',
+                    url:          data.url          || '',
+                    audioUrl:     data.audio_url    || '',
                     quality:      data.quality      || '',
                     format:       data.format       || '',
-                    bitrate:      data.bitrate       || 0,
+                    bitrate:      data.bitrate      || 0,
+                    mediaType:    data.media_type   || 'video',
                     showName:     data.show_name    || '',
                     episodeTitle: data.episode_title || '',
                     thumbnail:    data.thumbnail    || ''
@@ -838,11 +840,12 @@
 
                     resolvedStreams[pid] = {
                         pid,
-                        url:          data.url,
-                        audioUrl:     data.audio_url   || '',
+                        url:          data.url          || '',
+                        audioUrl:     data.audio_url    || '',
                         quality:      data.quality      || '',
                         format:       data.format       || '',
-                        bitrate:      data.bitrate       || 0,
+                        bitrate:      data.bitrate      || 0,
+                        mediaType:    data.media_type   || 'video',
                         showName:     data.show_name    || selectedEpisodes[pid]?.title || '',
                         episodeTitle: data.episode_title || selectedEpisodes[pid]?.subtitle || '',
                         thumbnail:    data.thumbnail    || ''
@@ -945,7 +948,7 @@
             currentPID = episode.pid;
 
             // Show/reset progress section
-            showProgress();
+            showProgress(episode.mediaType || 'video');
 
             // Update overall queue bar (only visible for multi-episode)
             const total = episodeQueue.length;
@@ -964,10 +967,11 @@
             // Kick off the download on the backend
             try {
                 const formData = new FormData();
-                formData.append('pid',       episode.pid);
-                formData.append('url',       episode.url);
-                formData.append('audio_url', episode.audioUrl);
-                formData.append('quality',   episode.quality);
+                formData.append('pid',        episode.pid);
+                formData.append('url',        episode.url);
+                formData.append('audio_url',  episode.audioUrl);
+                formData.append('quality',    episode.quality);
+                formData.append('media_type', episode.mediaType || 'video');
 
                 const response = await fetch('/download', { method: 'POST', body: formData });
 
@@ -1039,15 +1043,16 @@
 
             try {
                 const formData = new FormData();
-                formData.append('pid',       currentStreamData.pid);
-                formData.append('url',       currentStreamData.url);
-                formData.append('audio_url', currentStreamData.audioUrl);
-                formData.append('quality',   currentStreamData.quality);
+                formData.append('pid',        currentStreamData.pid);
+                formData.append('url',        currentStreamData.url);
+                formData.append('audio_url',  currentStreamData.audioUrl);
+                formData.append('quality',    currentStreamData.quality);
+                formData.append('media_type', currentStreamData.mediaType || 'video');
 
                 const response = await fetch('/download', { method: 'POST', body: formData });
 
                 if (response.ok) {
-                    showProgress();
+                    showProgress(currentStreamData.mediaType || 'video');
                 } else {
                     const error = await response.text();
                     showError(error);
@@ -1111,13 +1116,19 @@
             }
 
             if (msg.type === 'started') {
+                if (msg.media_type) {
+                    configureProgressUI(msg.media_type);
+                }
                 updateMetadata(msg);
             } else if (msg.type === 'audio') {
                 updateAudioProgress(msg.percent, msg.current_count, msg.total_count);
             } else if (msg.type === 'video') {
                 updateVideoProgress(msg.percent, msg.current_count, msg.total_count);
             } else if (msg.type === 'step') {
-                updateStep(msg.step, msg.step_name);
+                if (msg.media_type) {
+                    configureProgressUI(msg.media_type);
+                }
+                updateStep(msg.step, msg.step_name, msg.total_steps);
                 addStatusMessage(msg.message);
             } else if (msg.type === 'status') {
                 addStatusMessage(msg.message);
@@ -1241,9 +1252,22 @@
             document.getElementById('videoSegments').textContent  = `${current}/${total} segments`;
         }
 
-        function updateStep(step, name) {
-            for (let i = 1; i <= 3; i++) {
+        function configureProgressUI(mediaType) {
+            currentMediaType = mediaType === 'audio' ? 'audio' : 'video';
+            const isAudio = currentMediaType === 'audio';
+
+            document.getElementById('videoProgressSection').classList.toggle('hidden', isAudio);
+            document.getElementById('step3').classList.toggle('hidden', isAudio);
+            document.getElementById('step2Divider').classList.toggle('hidden', isAudio);
+            document.getElementById('step1Label').textContent = isAudio ? 'Audio' : 'Downloading';
+            document.getElementById('step2Label').textContent = isAudio ? 'Finalizing' : 'Validating';
+        }
+
+        function updateStep(step, name, totalSteps) {
+            const maxSteps = totalSteps || (currentMediaType === 'audio' ? 2 : 3);
+            for (let i = 1; i <= maxSteps; i++) {
                 const stepEl = document.getElementById(`step${i}`);
+                if (!stepEl) continue;
                 const circle = stepEl.querySelector('div');
 
                 if (i < step) {
@@ -1306,18 +1330,31 @@
                 }
                 document.getElementById('showName').textContent     = currentStreamData.showName     || 'Unknown Show';
                 document.getElementById('episodeTitle').textContent = currentStreamData.episodeTitle || 'Episode';
-                document.getElementById('quality').textContent      = currentStreamData.quality      || 'Unknown quality';
-                document.getElementById('format').textContent       = currentStreamData.format       || 'Unknown format';
+                if (currentStreamData.mediaType === 'audio') {
+                    const qualityText = currentStreamData.bitrate
+                        ? `Audio Only (${currentStreamData.bitrate} kbps)`
+                        : (currentStreamData.quality || 'Audio Only');
+                    const formatText = currentStreamData.format
+                        ? `M4A (${currentStreamData.format.toUpperCase()})`
+                        : 'M4A';
+                    document.getElementById('quality').textContent = qualityText;
+                    document.getElementById('format').textContent  = formatText;
+                } else {
+                    document.getElementById('quality').textContent = currentStreamData.quality || 'Unknown quality';
+                    document.getElementById('format').textContent  = currentStreamData.format  || 'Unknown format';
+                }
             }
         }
 
-        function showProgress() {
+        function showProgress(mediaType) {
             hideAllSections();
             document.getElementById('inputSection').classList.add('hidden');
             document.getElementById('progressSection').classList.remove('hidden');
 
-            // Reset per-episode progress UI
-            updateStep(1, 'Downloading');
+            // Configure and reset per-episode progress UI
+            configureProgressUI(mediaType || 'video');
+            const isAudio = currentMediaType === 'audio';
+            updateStep(1, isAudio ? 'Audio' : 'Downloading', isAudio ? 2 : 3);
             updateAudioProgress(0, 0, 0);
             updateVideoProgress(0, 0, 0);
             document.getElementById('statusMessages').innerHTML = '<p>Downloading...</p>';
@@ -1344,6 +1381,8 @@
             // Reset state
             currentPID        = null;
             currentStreamData = null;
+            currentMediaType  = 'video';
+            configureProgressUI('video');
             seriesEpisodes    = [];
             seriesTitle       = '';
             seriesBaseURL     = '';

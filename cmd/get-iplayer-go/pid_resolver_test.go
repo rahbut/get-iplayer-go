@@ -18,6 +18,10 @@ func TestResolvePID(t *testing.T) {
 		{"https://www.bbc.co.uk/iplayer/episode/m0012345/show-name", "m0012345", false},
 		{"http://bbc.co.uk/programmes/b0123456", "b0123456", false},
 		{"https://www.bbc.co.uk/programmes/p0123456/episodes/player", "p0123456", false},
+		{"https://www.bbc.co.uk/sounds/play/p0123456", "p0123456", false},
+		{"https://www.bbc.co.uk/sounds/brand/b0123456", "b0123456", false},
+		{"https://www.bbc.co.uk/sounds/series/m0012345", "m0012345", false},
+		{"https://www.bbc.co.uk/sounds/play/live:bbc_radio_fourfm", "", true},
 		{"invalid", "", true},
 		{"http://google.com/", "", true},
 		{"https://www.bbc.co.uk/iplayer/episode/m0012345", "m0012345", false},
@@ -47,6 +51,9 @@ func TestIsSeriesURL(t *testing.T) {
 	}{
 		{"https://www.bbc.co.uk/iplayer/episodes/b0123456", true},
 		{"https://www.bbc.co.uk/iplayer/episodes/b0123456/example-show?seriesId=b0123456-structural-2-p0000002", true},
+		{"https://www.bbc.co.uk/sounds/brand/b0123456", true},
+		{"https://www.bbc.co.uk/sounds/series/m0012345", true},
+		{"https://www.bbc.co.uk/sounds/play/p0123456", false},
 		{"https://www.bbc.co.uk/iplayer/episode/m0012345", false},
 		{"https://www.bbc.co.uk/programmes/p0123456", false},
 		{"b0123456", false},
@@ -60,18 +67,34 @@ func TestIsSeriesURL(t *testing.T) {
 }
 
 func TestSeriesURLCandidates(t *testing.T) {
-	brandCandidates := seriesURLCandidates("b0123456", "brand")
-	if len(brandCandidates) != 2 ||
+	brandCandidates := seriesURLCandidates("b0123456", "brand", false)
+	if len(brandCandidates) != 3 ||
 		brandCandidates[0] != "https://www.bbc.co.uk/iplayer/episodes/b0123456" ||
-		brandCandidates[1] != "https://www.bbc.co.uk/programmes/b0123456/episodes/player?page=1" {
-		t.Fatalf("unexpected brand candidates: %v", brandCandidates)
+		brandCandidates[1] != "https://www.bbc.co.uk/programmes/b0123456/episodes/player?page=1" ||
+		brandCandidates[2] != "https://www.bbc.co.uk/sounds/brand/b0123456" {
+		t.Fatalf("unexpected TV brand candidates: %v", brandCandidates)
 	}
 
-	seriesCandidates := seriesURLCandidates("p0123456", "series")
-	if len(seriesCandidates) != 2 ||
+	seriesCandidates := seriesURLCandidates("p0123456", "series", false)
+	if len(seriesCandidates) != 3 ||
 		seriesCandidates[0] != "https://www.bbc.co.uk/programmes/p0123456/episodes/player?page=1" ||
-		seriesCandidates[1] != "https://www.bbc.co.uk/iplayer/episodes/p0123456" {
-		t.Fatalf("unexpected series candidates: %v", seriesCandidates)
+		seriesCandidates[1] != "https://www.bbc.co.uk/iplayer/episodes/p0123456" ||
+		seriesCandidates[2] != "https://www.bbc.co.uk/sounds/series/p0123456" {
+		t.Fatalf("unexpected TV series candidates: %v", seriesCandidates)
+	}
+
+	audioBrandCandidates := seriesURLCandidates("b0123456", "brand", true)
+	if len(audioBrandCandidates) != 2 ||
+		audioBrandCandidates[0] != "https://www.bbc.co.uk/sounds/brand/b0123456" ||
+		audioBrandCandidates[1] != "https://www.bbc.co.uk/programmes/b0123456/episodes/player?page=1" {
+		t.Fatalf("unexpected audio brand candidates: %v", audioBrandCandidates)
+	}
+
+	audioSeriesCandidates := seriesURLCandidates("m0012345", "series", true)
+	if len(audioSeriesCandidates) != 2 ||
+		audioSeriesCandidates[0] != "https://www.bbc.co.uk/sounds/series/m0012345" ||
+		audioSeriesCandidates[1] != "https://www.bbc.co.uk/programmes/m0012345/episodes/player?page=1" {
+		t.Fatalf("unexpected audio series candidates: %v", audioSeriesCandidates)
 	}
 }
 
@@ -350,5 +373,136 @@ func TestGenerateFilename(t *testing.T) {
 				t.Errorf("generateFilename() = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestGenerateFilenameForAudio(t *testing.T) {
+	tests := []struct {
+		name     string
+		pid      string
+		metadata *ProgrammeMetadata
+		want     string
+	}{
+		{
+			name:     "nil metadata falls back to PID.m4a",
+			pid:      "p0123456",
+			metadata: nil,
+			want:     "p0123456.m4a",
+		},
+		{
+			name: "radio show without series numbers uses show + episode title",
+			pid:  "p0123456",
+			metadata: &ProgrammeMetadata{
+				ShowName:     "Example Radio Show",
+				EpisodeTitle: "Archive: Example Topic",
+			},
+			want: "Example.Radio.Show.Archive.Example.Topic.m4a",
+		},
+		{
+			name: "radio drama with series and episode numbers",
+			pid:  "m0020001",
+			metadata: &ProgrammeMetadata{
+				ShowName:     "Radio Drama",
+				EpisodeTitle: "Episode 2",
+				SeriesNum:    3,
+				EpisodeNum:   2,
+			},
+			want: "Radio.Drama.S03E02.m4a",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := generateFilenameForMedia(tc.pid, tc.metadata, "audio"); got != tc.want {
+				t.Errorf("generateFilenameForMedia() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestFetchSeriesResultSoundsNextDataPagination(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		page := r.URL.Query().Get("page")
+		switch page {
+		case "", "1":
+			fmt.Fprint(w, `<html><script id="__NEXT_DATA__" type="application/json">{
+				"props": {"pageProps": {"dehydratedState": {"queries": [{
+					"state": {"data": {"data": [
+						{"id": "container", "title": "Example Radio Show"},
+						{"id": "container_list",
+						 "uris": {"pagination": {"offset": 0, "limit": 2, "total": 3}},
+						 "data": [
+							{
+								"type": "playable_item",
+								"id": "vpid0001",
+								"urn": "urn:bbc:radio:episode:p0123456",
+								"titles": {"primary": "Example Radio Show", "secondary": "Example Topic 1", "entity_title": "Example Topic 1"},
+								"synopses": {"short": "First example synopsis."},
+								"image_url": "https://ichef.bbci.co.uk/images/ic/{recipe}/p0123450.jpg"
+							},
+							{
+								"type": "playable_item",
+								"id": "vpid0002",
+								"urn": "urn:bbc:radio:episode:p0123457",
+								"titles": {"primary": "Example Radio Show", "secondary": "Example Topic 2", "entity_title": "Example Topic 2"},
+								"synopses": {"short": "Second example synopsis."},
+								"image_url": "https://ichef.bbci.co.uk/images/ic/{recipe}/p0123451.jpg"
+							}
+						]}
+					]}}
+				}]}}}
+			}</script></html>`)
+		case "2":
+			fmt.Fprint(w, `<html><script id="__NEXT_DATA__" type="application/json">{
+				"props": {"pageProps": {"dehydratedState": {"queries": [{
+					"state": {"data": {"data": [
+						{"id": "container", "title": "Example Radio Show"},
+						{"id": "container_list",
+						 "uris": {"pagination": {"offset": 2, "limit": 2, "total": 3}},
+						 "data": [
+							{
+								"type": "playable_item",
+								"id": "vpid0002",
+								"urn": "urn:bbc:radio:episode:p0123457",
+								"titles": {"primary": "Example Radio Show", "secondary": "Example Topic 2", "entity_title": "Example Topic 2"},
+								"synopses": {"short": "Duplicate"},
+								"image_url": ""
+							},
+							{
+								"type": "playable_item",
+								"id": "vpid0003",
+								"urn": "urn:bbc:radio:episode:m0012349",
+								"titles": {"primary": "Example Radio Show", "secondary": "Example Topic 3", "entity_title": "Example Topic 3"},
+								"synopses": {"short": "Third example synopsis."},
+								"image_url": ""
+							}
+						]}
+					]}}
+				}]}}}
+			}</script></html>`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	res, err := FetchSeriesResult(srv.URL + "/sounds/brand/b0123456")
+	if err != nil {
+		t.Fatalf("FetchSeriesResult failed: %v", err)
+	}
+	if res.Title != "Example Radio Show" {
+		t.Errorf("Title = %q, want %q", res.Title, "Example Radio Show")
+	}
+	if len(res.Episodes) != 3 {
+		t.Fatalf("expected 3 deduplicated episodes across 2 pages, got %d: %+v", len(res.Episodes), res.Episodes)
+	}
+	wantIDs := []string{"p0123456", "p0123457", "m0012349"}
+	for i, want := range wantIDs {
+		if res.Episodes[i].ID != want {
+			t.Errorf("episode[%d].ID = %q, want %q (must come from urn, not vpid)", i, res.Episodes[i].ID, want)
+		}
+	}
+	if res.Episodes[0].ImageURL != "https://ichef.bbci.co.uk/images/ic/640x360/p0123450.jpg" {
+		t.Errorf("episode[0].ImageURL = %q", res.Episodes[0].ImageURL)
 	}
 }

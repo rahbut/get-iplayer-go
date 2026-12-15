@@ -174,6 +174,7 @@ func (rl *rateLimiter) reportSuccess() {
 type DASHMedia struct {
 	BaseURL          string
 	RepresentationID string
+	Bandwidth        int
 	InitTemplate     string
 	MediaTemplate    string
 	Timescale        int
@@ -319,6 +320,7 @@ func parseMPDContent(content string, authParams string, baseURLPrefix string) (*
 			media := &DASHMedia{
 				BaseURL:          baseURL,
 				RepresentationID: bestRep.ID,
+				Bandwidth:        maxBandwidth,
 				InitTemplate:     segTemplate.Initialization,
 				MediaTemplate:    segTemplate.Media,
 				Timescale:        timescale,
@@ -330,9 +332,9 @@ func parseMPDContent(content string, authParams string, baseURLPrefix string) (*
 			// Generate segment URLs
 			media.Segments = generateSegments(media, numSegments, authParams)
 
-			if isVideo && videoMedia == nil {
+			if isVideo && (videoMedia == nil || media.Bandwidth > videoMedia.Bandwidth) {
 				videoMedia = media
-			} else if isAudio && audioMedia == nil {
+			} else if isAudio && (audioMedia == nil || media.Bandwidth > audioMedia.Bandwidth) {
 				audioMedia = media
 			}
 		}

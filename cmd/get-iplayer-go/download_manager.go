@@ -21,6 +21,7 @@ type DownloadStatus struct {
 	Error        error
 	Metadata     *ProgrammeMetadata
 	Quality      string
+	MediaType    string
 	cancelFunc   context.CancelFunc
 }
 
@@ -34,7 +35,11 @@ var GlobalDownloadManager = &DownloadManager{
 }
 
 // StartDownload initiates a new download with WebSocket progress updates
-func (dm *DownloadManager) StartDownload(pid, videoURL, audioURL, subtitleURL string, metadata *ProgrammeMetadata, quality string) error {
+func (dm *DownloadManager) StartDownload(pid, videoURL, audioURL, subtitleURL string, metadata *ProgrammeMetadata, quality, mediaType string) error {
+	if mediaType != "audio" {
+		mediaType = "video"
+	}
+
 	dm.mu.Lock()
 	if status, exists := dm.downloads[pid]; exists && status.IsRunning {
 		dm.mu.Unlock()
@@ -48,7 +53,7 @@ func (dm *DownloadManager) StartDownload(pid, videoURL, audioURL, subtitleURL st
 	}
 
 	// Generate filename from metadata
-	filename := generateFilename(pid, metadata)
+	filename := generateFilenameForMedia(pid, metadata, mediaType)
 	fullPath := filepath.Join("downloads", filename)
 
 	// Create cancellable context
@@ -60,6 +65,7 @@ func (dm *DownloadManager) StartDownload(pid, videoURL, audioURL, subtitleURL st
 		IsRunning:  true,
 		Metadata:   metadata,
 		Quality:    quality,
+		MediaType:  mediaType,
 		cancelFunc: cancelFunc,
 	}
 	dm.downloads[pid] = status
@@ -86,6 +92,7 @@ func (dm *DownloadManager) StartDownload(pid, videoURL, audioURL, subtitleURL st
 		ShowName:     getShowName(metadata),
 		EpisodeTitle: getEpisodeTitle(metadata),
 		Quality:      quality,
+		MediaType:    mediaType,
 	})
 
 	// Run download in goroutine
@@ -98,7 +105,7 @@ func (dm *DownloadManager) StartDownload(pid, videoURL, audioURL, subtitleURL st
 		}()
 
 		// Download with context for cancellation support
-		if err := dm.downloadWithProgress(ctx, pid, videoURL, audioURL, subtitleURL, fullPath, metadata, quality, thumbnail); err != nil {
+		if err := dm.downloadWithProgress(ctx, pid, videoURL, audioURL, subtitleURL, fullPath, metadata, quality, mediaType, thumbnail); err != nil {
 			dm.mu.Lock()
 			status.Error = err
 			dm.mu.Unlock()
@@ -139,7 +146,11 @@ func (dm *DownloadManager) StartDownload(pid, videoURL, audioURL, subtitleURL st
 }
 
 // downloadWithProgress performs the actual download with WebSocket progress updates
-func (dm *DownloadManager) downloadWithProgress(ctx context.Context, pid, videoURL, audioURL, subtitleURL, filename string, metadata *ProgrammeMetadata, quality, thumbnail string) error {
+func (dm *DownloadManager) downloadWithProgress(ctx context.Context, pid, videoURL, audioURL, subtitleURL, filename string, metadata *ProgrammeMetadata, quality, mediaType, thumbnail string) error {
+	if mediaType == "audio" {
+		return dm.downloadAudioOnlyWithProgress(ctx, pid, audioURL, filename, metadata, quality)
+	}
+
 	tsFilename := filename + ".ts"
 	audioFilename := filename + ".m4a"
 	srtTempFilename := strings.TrimSuffix(filename, ".mp4") + ".srt"
@@ -380,8 +391,110 @@ func (dm *DownloadManager) downloadWithProgress(ctx context.Context, pid, videoU
 			PID:     pid,
 		})
 
-		if err := TagMP4File(filename, metadata, quality); err != nil {
+		if err := TagMediaFile(filename, metadata, quality, "video"); err != nil {
 			// Non-fatal error, just log it
+			BroadcastProgress(ProgressMessage{
+				Type:    "status",
+				Message: fmt.Sprintf("Warning: Tagging failed: %v", err),
+				PID:     pid,
+			})
+		} else {
+			BroadcastProgress(ProgressMessage{
+				Type:    "status",
+				Message: "✓ Metadata tags added",
+				PID:     pid,
+			})
+		}
+	}
+
+	return nil
+}
+
+// downloadAudioOnlyWithProgress handles the 2-step audio-only (BBC Sounds) download path:
+// Step 1: Download DASH audio segments concurrently to a temp file
+// Step 2: Validate with ffprobe, remux cleanly to M4A, and write metadata tags
+func (dm *DownloadManager) downloadAudioOnlyWithProgress(ctx context.Context, pid, audioURL, filename string, metadata *ProgrammeMetadata, quality string) error {
+	tempAudioFilename := filename + ".tmp.m4a"
+	defer os.Remove(tempAudioFilename)
+
+	// Step 1: Download Audio
+	BroadcastProgress(ProgressMessage{
+		Type:       "step",
+		Message:    "Downloading Audio",
+		Step:       1,
+		TotalSteps: 2,
+		StepName:   "Audio",
+		PID:        pid,
+		CanCancel:  true,
+		MediaType:  "audio",
+	})
+
+	audioProgressFunc := func(percent float64, current, total int) {
+		BroadcastProgress(ProgressMessage{
+			Type:         "audio",
+			Message:      fmt.Sprintf("Audio: %.1f%%", percent),
+			Percent:      percent,
+			CurrentCount: current,
+			TotalCount:   total,
+			PID:          pid,
+			CanCancel:    true,
+			MediaType:    "audio",
+		})
+	}
+
+	// No competing video stream, so allocate full 10 concurrent workers to audio.
+	if err := dm.downloadAudioWithContext(ctx, audioURL, "", tempAudioFilename, 10, audioProgressFunc, nil); err != nil {
+		if ctx.Err() == context.Canceled {
+			return ctx.Err()
+		}
+		return fmt.Errorf("audio download failed: %v", err)
+	}
+
+	if ctx.Err() == context.Canceled {
+		return ctx.Err()
+	}
+
+	// Step 2: Validate, remux, and tag
+	BroadcastProgress(ProgressMessage{
+		Type:       "step",
+		Message:    "Validating and finalizing M4A",
+		Step:       2,
+		TotalSteps: 2,
+		StepName:   "Finalizing",
+		PID:        pid,
+		CanCancel:  false,
+		MediaType:  "audio",
+	})
+
+	if err := validateAudioFile(tempAudioFilename); err != nil {
+		return fmt.Errorf("audio validation failed: %v", err)
+	}
+
+	BroadcastProgress(ProgressMessage{
+		Type:    "status",
+		Message: "✓ Audio validated",
+		PID:     pid,
+	})
+
+	if err := remuxAudioToM4A(tempAudioFilename, filename); err != nil {
+		return fmt.Errorf("audio remux failed: %v", err)
+	}
+	os.Remove(tempAudioFilename)
+
+	BroadcastProgress(ProgressMessage{
+		Type:    "status",
+		Message: "✓ M4A finalized",
+		PID:     pid,
+	})
+
+	if metadata != nil {
+		BroadcastProgress(ProgressMessage{
+			Type:    "status",
+			Message: "Adding metadata tags...",
+			PID:     pid,
+		})
+
+		if err := TagMediaFile(filename, metadata, quality, "audio"); err != nil {
 			BroadcastProgress(ProgressMessage{
 				Type:    "status",
 				Message: fmt.Sprintf("Warning: Tagging failed: %v", err),

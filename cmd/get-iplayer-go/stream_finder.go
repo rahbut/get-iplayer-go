@@ -54,6 +54,7 @@ type StreamInfo struct {
 	Resolution  string
 	Bitrate     int
 	Format      string // dash or hls
+	MediaType   string // "video" or "audio"
 	Metadata    *ProgrammeMetadata
 }
 
@@ -98,6 +99,7 @@ type ProgrammeResponse struct {
 		Type           string `json:"type"` // e.g. "brand", "series", "episode"
 		Pid            string `json:"pid"`
 		Title          string `json:"title"`
+		MediaType      string `json:"media_type"` // e.g. "audio", "audio_video"
 		Position       int    `json:"position"`
 		ShortSynopsis  string `json:"short_synopsis"`
 		MediumSynopsis string `json:"medium_synopsis"`
@@ -112,6 +114,7 @@ type ProgrammeResponse struct {
 		} `json:"display_title"`
 		Ownership struct {
 			Service struct {
+				Type  string `json:"type"`
 				Title string `json:"title"`
 			} `json:"service"`
 		} `json:"ownership"`
@@ -221,7 +224,11 @@ func FetchProgrammeInfo(pid string) (string, *ProgrammeMetadata, error) {
 	}
 
 	// Build URLs for lyrics field
-	metadata.PlayerURL = fmt.Sprintf("https://www.bbc.co.uk/iplayer/episode/%s", pid)
+	if strings.EqualFold(prog.Programme.MediaType, "audio") || strings.EqualFold(prog.Programme.Ownership.Service.Type, "radio") {
+		metadata.PlayerURL = fmt.Sprintf("https://www.bbc.co.uk/sounds/play/%s", pid)
+	} else {
+		metadata.PlayerURL = fmt.Sprintf("https://www.bbc.co.uk/iplayer/episode/%s", pid)
+	}
 	metadata.WebURL = fmt.Sprintf("https://www.bbc.co.uk/programmes/%s", pid)
 
 	return prog.Programme.Type, metadata, nil
@@ -237,6 +244,61 @@ func CheckPIDType(pid string) (string, error) {
 func FetchProgrammeMetadata(pid string) (*ProgrammeMetadata, error) {
 	_, metadata, err := FetchProgrammeInfo(pid)
 	return metadata, err
+}
+
+type audioStreamCandidate struct {
+	URL      string
+	Bitrate  int
+	Format   string
+	Priority int
+}
+
+// selectAudioOnlyStream selects the highest-bitrate DASH audio stream from candidates.
+// It strictly requires DASH because our segment downloader parses DASH MPDs.
+// Ties are broken by preferring HTTPS and then lower numeric priority.
+func selectAudioOnlyStream(candidates []audioStreamCandidate) (StreamInfo, bool) {
+	var best *audioStreamCandidate
+	for i := range candidates {
+		c := &candidates[i]
+		if c.Format != "dash" || c.URL == "" {
+			continue
+		}
+		if best == nil {
+			best = c
+			continue
+		}
+		if c.Bitrate != best.Bitrate {
+			if c.Bitrate > best.Bitrate {
+				best = c
+			}
+			continue
+		}
+		cHTTPS := strings.HasPrefix(c.URL, "https://")
+		bestHTTPS := strings.HasPrefix(best.URL, "https://")
+		if cHTTPS != bestHTTPS {
+			if cHTTPS {
+				best = c
+			}
+			continue
+		}
+		if c.Priority > 0 && (best.Priority == 0 || c.Priority < best.Priority) {
+			best = c
+		}
+	}
+
+	if best == nil {
+		return StreamInfo{}, false
+	}
+
+	return StreamInfo{
+		URL:         "",
+		AudioURL:    best.URL,
+		SubtitleURL: "",
+		Resolution:  "Audio Only",
+		Bitrate:     best.Bitrate,
+		Format:      "dash",
+		MediaType:   "audio",
+	}, true
 }
 
 // FindStreams fetches the playlist, gets the VPID, queries mediaselector,
@@ -399,11 +461,7 @@ func findStreamsWithInfo(pid, pidType string, metadata *ProgrammeMetadata) ([]St
 	}
 
 	var streams []StreamInfo
-	var audioStreams []struct {
-		URL     string
-		Bitrate int
-		Format  string
-	}
+	var audioStreams []audioStreamCandidate
 
 	// 3. Find detailed streams - Three Pass Approach
 	// Pass 0: Capture subtitle (captions) URL — take the first valid one found
@@ -435,15 +493,17 @@ func findStreamsWithInfo(pid, pidType string, metadata *ProgrammeMetadata) ([]St
 					continue
 				}
 				bitrate, _ := strconv.Atoi(media.Bitrate)
+				priority, _ := strconv.Atoi(conn.Priority)
 				format := "hls"
 				if isDash {
 					format = "dash"
 				}
-				audioStreams = append(audioStreams, struct {
-					URL     string
-					Bitrate int
-					Format  string
-				}{conn.Href, bitrate, format})
+				audioStreams = append(audioStreams, audioStreamCandidate{
+					URL:      conn.Href,
+					Bitrate:  bitrate,
+					Format:   format,
+					Priority: priority,
+				})
 			}
 		}
 	}
@@ -490,9 +550,33 @@ func findStreamsWithInfo(pid, pidType string, metadata *ProgrammeMetadata) ([]St
 				Resolution:  fmt.Sprintf("%dx%d", width, height),
 				Bitrate:     bitrate + maxAudioBitrate,
 				Format:      format,
+				MediaType:   "video",
 			})
 
 		}
+	}
+
+	// If no video streams were found (e.g. BBC Sounds / radio PIDs), fall back to DASH audio-only.
+	if len(streams) == 0 {
+		audioStream, ok := selectAudioOnlyStream(audioStreams)
+		if !ok {
+			return nil, fmt.Errorf("no DASH video or audio streams found")
+		}
+
+		if metadata == nil {
+			var metaErr error
+			metadata, metaErr = FetchProgrammeMetadata(pid)
+			if metaErr != nil {
+				fmt.Printf("Warning: Could not fetch programme metadata: %v\n", metaErr)
+				fmt.Println("(Proceeding with download, but file will not be tagged)")
+			}
+		}
+		if metadata != nil {
+			metadata.PlayerURL = fmt.Sprintf("https://www.bbc.co.uk/sounds/play/%s", pid)
+		}
+
+		audioStream.Metadata = metadata
+		return []StreamInfo{audioStream}, nil
 	}
 
 	// 4. Synthesize/Fix 1080p DASH streams

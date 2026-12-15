@@ -176,3 +176,106 @@ func TestTagMP4FileWritesMetadataAndPreservesSubtitles(t *testing.T) {
 		t.Errorf("subtitle language=eng was lost during tagging: %s", subLine)
 	}
 }
+
+func TestAudioValidationRemuxAndTagM4A(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not available")
+	}
+	if _, err := exec.LookPath("ffprobe"); err != nil {
+		t.Skip("ffprobe not available")
+	}
+
+	dir := t.TempDir()
+	rawAudio := filepath.Join(dir, "raw.m4a")
+	outPath := filepath.Join(dir, "final.m4a")
+	artPath := filepath.Join(dir, "cover.jpg")
+
+	if out, err := exec.Command("ffmpeg", "-y", "-v", "error",
+		"-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "1",
+		"-c:a", "aac", "-f", "mp4", rawAudio).CombinedOutput(); err != nil {
+		t.Fatalf("generate audio: %v (%s)", err, string(out))
+	}
+	if out, err := exec.Command("ffmpeg", "-y", "-v", "error",
+		"-f", "lavfi", "-i", "color=c=blue:s=200x200:d=1",
+		"-frames:v", "1", artPath).CombinedOutput(); err != nil {
+		t.Fatalf("generate artwork: %v (%s)", err, string(out))
+	}
+
+	if err := validateAudioFile(rawAudio); err != nil {
+		t.Fatalf("validateAudioFile failed: %v", err)
+	}
+
+	if err := remuxAudioToM4A(rawAudio, outPath); err != nil {
+		t.Fatalf("remuxAudioToM4A failed: %v", err)
+	}
+
+	meta := &ProgrammeMetadata{
+		PID:            "p0123456",
+		ShowName:       "Example Radio Show",
+		EpisodeTitle:   "Example Topic",
+		Channel:        "BBC Radio 4",
+		Genre:          "Discussion & Talk",
+		ShortSynopsis:  "Short radio synopsis",
+		LongSynopsis:   "Long radio synopsis",
+		FirstBroadcast: "2026-12-14T09:00:00Z",
+		PlayerURL:      "https://www.bbc.co.uk/sounds/play/p0123456",
+		WebURL:         "https://www.bbc.co.uk/programmes/p0123456",
+	}
+
+	if err := tagM4AFileWithArtwork(outPath, meta, artPath); err != nil {
+		t.Fatalf("tagM4AFileWithArtwork failed: %v", err)
+	}
+
+	probeOut, err := exec.Command("ffprobe", "-v", "error",
+		"-show_entries", "format_tags",
+		"-of", "json", outPath).CombinedOutput()
+	if err != nil {
+		t.Fatalf("ffprobe format_tags failed: %v (%s)", err, string(probeOut))
+	}
+
+	var parsed struct {
+		Format struct {
+			Tags map[string]string `json:"tags"`
+		} `json:"format"`
+	}
+	if err := json.Unmarshal(probeOut, &parsed); err != nil {
+		t.Fatalf("unmarshal ffprobe output: %v", err)
+	}
+
+	expectedTags := map[string]string{
+		"title":        "Example Topic",
+		"artist":       "BBC Radio 4",
+		"album_artist": "BBC Radio 4",
+		"network":      "BBC Radio 4",
+		"album":        "Example Radio Show",
+		"show":         "Example Radio Show",
+		"grouping":     "Example Radio Show",
+		"episode_id":   "p0123456",
+		"date":         "2026",
+		"genre":        "Discussion & Talk",
+	}
+	for k, want := range expectedTags {
+		if got := parsed.Format.Tags[k]; got != want {
+			t.Errorf("tag %q = %q, want %q", k, got, want)
+		}
+	}
+	if _, exists := parsed.Format.Tags["hd_video"]; exists {
+		t.Errorf("expected hd_video tag to be omitted for M4A, got %q", parsed.Format.Tags["hd_video"])
+	}
+	if !strings.Contains(parsed.Format.Tags["synopsis"], "PLAY: https://www.bbc.co.uk/sounds/play/p0123456") {
+		t.Errorf("expected synopsis to contain BBC Sounds PlayerURL, got %q", parsed.Format.Tags["synopsis"])
+	}
+
+	// Verify artwork is embedded at v:0 with attached_pic=1
+	artOut, err := exec.Command("ffprobe", "-v", "error",
+		"-select_streams", "v:0",
+		"-show_entries", "stream=codec_name:stream_disposition=attached_pic",
+		"-of", "compact=p=0", outPath).CombinedOutput()
+	if err != nil {
+		t.Fatalf("ffprobe artwork stream failed: %v (%s)", err, string(artOut))
+	}
+	artLine := strings.TrimSpace(string(artOut))
+	if !strings.Contains(artLine, "disposition:attached_pic=1") {
+		t.Errorf("expected v:0 attached_pic=1 on M4A, got %q", artLine)
+	}
+}

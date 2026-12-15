@@ -34,7 +34,8 @@ type ProgressMessage struct {
 	Thumbnail     string  `json:"thumbnail,omitempty"`       // Base64 thumbnail data
 	ShowName      string  `json:"show_name,omitempty"`       // Show name from metadata
 	EpisodeTitle  string  `json:"episode_title,omitempty"`   // Episode title
-	Quality       string  `json:"quality,omitempty"`         // Video quality (e.g., "1920x1080")
+	Quality       string  `json:"quality,omitempty"`         // Video quality (e.g., "1920x1080") or "Audio Only"
+	MediaType     string  `json:"media_type,omitempty"`      // "video" or "audio"
 	FileSizeBytes int64   `json:"file_size_bytes,omitempty"` // Final output file size in bytes
 }
 

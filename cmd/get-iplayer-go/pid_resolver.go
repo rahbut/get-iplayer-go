@@ -33,6 +33,10 @@ func ResolvePID(input string) (string, error) {
 			return "", err
 		}
 
+		if strings.Contains(strings.ToLower(u.Path), "/sounds/play/live:") {
+			return "", errors.New("live BBC Sounds streams are not supported; please provide an on-demand episode, brand, or series URL or PID")
+		}
+
 		// Split path into segments
 		segments := strings.Split(u.Path, "/")
 
@@ -52,13 +56,15 @@ func ResolvePID(input string) (string, error) {
 	return "", errors.New("no valid PID found in input")
 }
 
-// IsSeriesURL checks if a URL is a valid BBC iPlayer episodes/series URL.
+// IsSeriesURL checks if a URL is a valid BBC iPlayer or BBC Sounds series/brand URL.
 func IsSeriesURL(input string) bool {
 	input = strings.TrimSpace(input)
 	if strings.HasPrefix(input, "http://") || strings.HasPrefix(input, "https://") {
 		u, err := url.Parse(input)
 		if err == nil {
-			return strings.Contains(u.Path, "/iplayer/episodes/")
+			return strings.Contains(u.Path, "/iplayer/episodes/") ||
+				strings.Contains(u.Path, "/sounds/brand/") ||
+				strings.Contains(u.Path, "/sounds/series/")
 		}
 	}
 	return false
@@ -89,10 +95,14 @@ type SeriesResult struct {
 	Episodes       []SeriesEpisode `json:"episodes"`
 }
 
-const maxSeriesPages = 10
+const (
+	maxSeriesPages = 10
+	maxSoundsPages = 4
+)
 
 var (
 	ldJSONScriptRegex = regexp.MustCompile(`(?is)<script[^>]*type="application/ld\+json"[^>]*>\s*(.*?)\s*</script>`)
+	nextDataRegex     = regexp.MustCompile(`(?is)<script[^>]*id=["']__NEXT_DATA__["'][^>]*>\s*(.*?)\s*</script>`)
 	relNextTagRegex   = regexp.MustCompile(`(?is)<(?:a|link)\b[^>]*\brel=["']next["'][^>]*>`)
 	hrefAttrRegex     = regexp.MustCompile(`(?i)\bhref=["']([^"']+)["']`)
 )
@@ -356,9 +366,153 @@ func fetchPageHTML(client *http.Client, targetURL string) (html string, finalURL
 	return string(bodyBytes), resolvedURL, nil
 }
 
+func extractPIDFromURN(urn string) string {
+	urn = strings.TrimSpace(urn)
+	if urn == "" {
+		return ""
+	}
+	parts := strings.Split(urn, ":")
+	candidate := parts[len(parts)-1]
+	if pidRegex.MatchString(candidate) {
+		return candidate
+	}
+	return ""
+}
+
+func extractSoundsNextDataEpisodes(html string) (result *SeriesResult, hasMore bool, err error) {
+	match := nextDataRegex.FindStringSubmatch(html)
+	if len(match) < 2 {
+		return nil, false, errors.New("could not find __NEXT_DATA__ in page")
+	}
+
+	var payload map[string]interface{}
+	if err := json.Unmarshal([]byte(match[1]), &payload); err != nil {
+		return nil, false, fmt.Errorf("failed to parse __NEXT_DATA__: %v", err)
+	}
+
+	props, _ := payload["props"].(map[string]interface{})
+	pageProps, _ := props["pageProps"].(map[string]interface{})
+	dehydrated, _ := pageProps["dehydratedState"].(map[string]interface{})
+	queries, ok := dehydrated["queries"].([]interface{})
+	if !ok || len(queries) == 0 {
+		return nil, false, errors.New("no queries found in __NEXT_DATA__")
+	}
+
+	var seriesTitle string
+	var episodes []SeriesEpisode
+
+	for _, rawQuery := range queries {
+		qMap, ok := rawQuery.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		stateMap, _ := qMap["state"].(map[string]interface{})
+		stateData, _ := stateMap["data"].(map[string]interface{})
+		modules, ok := stateData["data"].([]interface{})
+		if !ok {
+			continue
+		}
+
+		for _, rawMod := range modules {
+			mod, ok := rawMod.(map[string]interface{})
+			if !ok {
+				continue
+			}
+
+			modID := payloadString(mod, "id")
+			if modID == "container" && seriesTitle == "" {
+				seriesTitle = payloadString(mod, "title")
+			}
+
+			items, ok := mod["data"].([]interface{})
+			if !ok || len(items) == 0 {
+				continue
+			}
+
+			if modID == "container_list" {
+				if uris, ok := mod["uris"].(map[string]interface{}); ok {
+					if pagination, ok := uris["pagination"].(map[string]interface{}); ok {
+						offset, _ := pagination["offset"].(float64)
+						limit, _ := pagination["limit"].(float64)
+						total, _ := pagination["total"].(float64)
+						if limit > 0 && offset+limit < total {
+							hasMore = true
+						}
+					}
+				}
+			}
+
+			for _, rawItem := range items {
+				item, ok := rawItem.(map[string]interface{})
+				if !ok || payloadString(item, "type") != "playable_item" {
+					continue
+				}
+
+				// item.id is the version PID (VPID); extract the episode PID from urn.
+				pid := extractPIDFromURN(payloadString(item, "urn"))
+				if pid == "" {
+					continue
+				}
+
+				ep := SeriesEpisode{ID: pid}
+
+				if titles, ok := item["titles"].(map[string]interface{}); ok {
+					primary := payloadString(titles, "primary")
+					secondary := payloadString(titles, "secondary")
+					entityTitle := payloadString(titles, "entity_title")
+					if entityTitle != "" {
+						ep.Title = entityTitle
+						if primary != "" && !strings.EqualFold(primary, entityTitle) {
+							ep.Subtitle = primary
+						}
+					} else if primary != "" {
+						ep.Title = primary
+						ep.Subtitle = secondary
+					} else {
+						ep.Title = secondary
+					}
+				}
+
+				if synopses, ok := item["synopses"].(map[string]interface{}); ok {
+					ep.Synopsis = payloadString(synopses, "short")
+					if ep.Synopsis == "" {
+						ep.Synopsis = payloadString(synopses, "medium")
+					}
+				}
+
+				if imgURL := payloadString(item, "image_url"); imgURL != "" {
+					ep.ImageURL = strings.ReplaceAll(imgURL, "{recipe}", "640x360")
+				}
+
+				episodes = append(episodes, ep)
+			}
+		}
+	}
+
+	if len(episodes) == 0 {
+		return nil, false, errors.New("no episodes extracted from __NEXT_DATA__")
+	}
+
+	return &SeriesResult{
+		Title:    seriesTitle,
+		Episodes: episodes,
+	}, hasMore, nil
+}
+
+func soundsPageURL(baseURL string, page int) string {
+	u, err := url.Parse(baseURL)
+	if err != nil {
+		return ""
+	}
+	q := u.Query()
+	q.Set("page", fmt.Sprintf("%d", page))
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
 // FetchSeriesResult fetches a BBC series/brand page and parses available episodes
 // (and season slices when available via iPlayer Redux state).
-// Supports both iPlayer Redux state and /programmes JSON-LD pages with rel="next" pagination.
+// Supports iPlayer Redux state, BBC Sounds __NEXT_DATA__, and /programmes JSON-LD pages with pagination.
 func FetchSeriesResult(seriesURL string) (*SeriesResult, error) {
 	client := &http.Client{Timeout: 10 * time.Second}
 
@@ -375,6 +529,48 @@ func FetchSeriesResult(seriesURL string) (*SeriesResult, error) {
 				return res, nil
 			}
 		}
+	}
+
+	// Check BBC Sounds Next.js payload (__NEXT_DATA__) with ?page=N pagination.
+	if firstSoundsPage, hasMore, soundsErr := extractSoundsNextDataEpisodes(html); soundsErr == nil {
+		seen := make(map[string]bool, len(firstSoundsPage.Episodes))
+		deduped := make([]SeriesEpisode, 0, len(firstSoundsPage.Episodes))
+		for _, ep := range firstSoundsPage.Episodes {
+			if !seen[ep.ID] {
+				seen[ep.ID] = true
+				deduped = append(deduped, ep)
+			}
+		}
+
+		for page := 2; page <= maxSoundsPages && hasMore; page++ {
+			nextURL := soundsPageURL(finalURL, page)
+			if nextURL == "" {
+				break
+			}
+			pageHTML, _, pageErr := fetchPageHTML(client, nextURL)
+			if pageErr != nil {
+				break
+			}
+			pageRes, pageHasMore, parseErr := extractSoundsNextDataEpisodes(pageHTML)
+			if parseErr != nil || len(pageRes.Episodes) == 0 {
+				break
+			}
+			added := 0
+			for _, ep := range pageRes.Episodes {
+				if !seen[ep.ID] {
+					seen[ep.ID] = true
+					deduped = append(deduped, ep)
+					added++
+				}
+			}
+			if added == 0 {
+				break
+			}
+			hasMore = pageHasMore
+		}
+
+		firstSoundsPage.Episodes = deduped
+		return firstSoundsPage, nil
 	}
 
 	// Fall back to schema.org JSON-LD (e.g. /programmes/<pid>/episodes/player?page=N),
@@ -430,25 +626,37 @@ func FetchSeriesEpisodes(seriesURL string) ([]SeriesEpisode, error) {
 	return res.Episodes, nil
 }
 
-func seriesURLCandidates(pid, pidType string) []string {
+func seriesURLCandidates(pid, pidType string, isAudio bool) []string {
 	iplayerURL := fmt.Sprintf("https://www.bbc.co.uk/iplayer/episodes/%s", pid)
 	programmesPlayerURL := fmt.Sprintf("https://www.bbc.co.uk/programmes/%s/episodes/player?page=1", pid)
+	soundsBrandURL := fmt.Sprintf("https://www.bbc.co.uk/sounds/brand/%s", pid)
+	soundsSeriesURL := fmt.Sprintf("https://www.bbc.co.uk/sounds/series/%s", pid)
+
+	if isAudio {
+		// Radio/BBC Sounds brands and series redirect /iplayer/episodes/<pid> to a summary
+		// /programmes/<pid> page with only a couple of featured episodes. Prefer BBC Sounds
+		// directly (30 episodes/page), falling back to /programmes/<pid>/episodes/player.
+		if pidType == "series" {
+			return []string{soundsSeriesURL, programmesPlayerURL}
+		}
+		return []string{soundsBrandURL, programmesPlayerURL}
+	}
 
 	if pidType == "series" {
 		// Individual TV series PIDs redirect /iplayer/episodes/<pid> to a non-Redux page,
 		// whereas /programmes/<pid>/episodes/player exposes the season's episodes in JSON-LD.
-		return []string{programmesPlayerURL, iplayerURL}
+		return []string{programmesPlayerURL, iplayerURL, soundsSeriesURL}
 	}
 
 	// Brand PIDs get richer Redux metadata + Season Explorer slices from /iplayer/episodes/<pid>,
-	// falling back to /programmes/<pid>/episodes/player if Redux is unavailable.
-	return []string{iplayerURL, programmesPlayerURL}
+	// falling back to /programmes/<pid>/episodes/player and /sounds/brand/<pid>.
+	return []string{iplayerURL, programmesPlayerURL, soundsBrandURL}
 }
 
 // FetchSeriesByPID resolves a brand or series PID to its episodes (and season slices if available).
-func FetchSeriesByPID(pid, pidType string) (*SeriesResult, error) {
+func FetchSeriesByPID(pid, pidType string, isAudio bool) (*SeriesResult, error) {
 	var errs []string
-	for _, candidate := range seriesURLCandidates(pid, pidType) {
+	for _, candidate := range seriesURLCandidates(pid, pidType, isAudio) {
 		res, err := FetchSeriesResult(candidate)
 		if err == nil && len(res.Episodes) > 0 {
 			return res, nil
@@ -470,6 +678,14 @@ func FetchSeriesByPID(pid, pidType string) (*SeriesResult, error) {
 func TryFetchSeries(input string) (series *SeriesResult, isSeries bool, pid string, pidType string, metadata *ProgrammeMetadata, err error) {
 	if IsSeriesURL(input) {
 		res, fetchErr := FetchSeriesResult(input)
+		if fetchErr != nil && (strings.Contains(input, "/sounds/brand/") || strings.Contains(input, "/sounds/series/")) {
+			if fallbackPID, resolveErr := ResolvePID(input); resolveErr == nil {
+				fallbackURL := fmt.Sprintf("https://www.bbc.co.uk/programmes/%s/episodes/player?page=1", fallbackPID)
+				if fallbackRes, fallbackErr := FetchSeriesResult(fallbackURL); fallbackErr == nil && len(fallbackRes.Episodes) > 0 {
+					return fallbackRes, true, fallbackPID, "", nil, nil
+				}
+			}
+		}
 		return res, true, "", "", nil, fetchErr
 	}
 
@@ -484,7 +700,8 @@ func TryFetchSeries(input string) (series *SeriesResult, isSeries bool, pid stri
 	}
 
 	if pidType == "brand" || pidType == "series" {
-		res, fetchErr := FetchSeriesByPID(pid, pidType)
+		isAudio := metadata != nil && strings.Contains(metadata.PlayerURL, "/sounds/")
+		res, fetchErr := FetchSeriesByPID(pid, pidType, isAudio)
 		if fetchErr == nil && metadata != nil {
 			show := strings.TrimSpace(metadata.ShowName)
 			switch {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"strconv"
@@ -102,10 +103,21 @@ func (pt *progressTracker) finish() {
 	// The completion messages will be printed after this
 }
 
+// isMPDPath checks whether a local path or HTTP(S) URL points to an .mpd manifest,
+// ignoring any query string or fragment parameters.
+func isMPDPath(raw string) bool {
+	if strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "https://") {
+		if u, err := url.Parse(raw); err == nil {
+			return strings.HasSuffix(strings.ToLower(u.Path), ".mpd")
+		}
+	}
+	return strings.HasSuffix(strings.ToLower(raw), ".mpd")
+}
+
 // downloadVideo downloads only the video stream to a .ts file
 func downloadVideo(videoURL, tsFilename string, concurrentSegments int) error {
 	// We only support MPD streams now - always use segment downloader
-	if !strings.HasSuffix(videoURL, ".mpd") {
+	if !isMPDPath(videoURL) {
 		return fmt.Errorf("unsupported video URL format (expected .mpd): %s", videoURL)
 	}
 
@@ -115,7 +127,7 @@ func downloadVideo(videoURL, tsFilename string, concurrentSegments int) error {
 
 // downloadVideoWithProgress downloads video with concurrent progress tracking
 func downloadVideoWithProgress(videoURL, tsFilename string, concurrentSegments int, progress *progressTracker) error {
-	if !strings.HasSuffix(videoURL, ".mpd") {
+	if !isMPDPath(videoURL) {
 		return fmt.Errorf("unsupported video URL format (expected .mpd): %s", videoURL)
 	}
 	return downloadVideoSegmentsWithProgress(videoURL, tsFilename, concurrentSegments, progress)
@@ -223,7 +235,7 @@ func downloadAudio(audioURL, videoURL, audioFilename string, concurrentSegments 
 	}
 
 	// We only support MPD streams now - always use segment downloader
-	if !strings.HasSuffix(targetAudioURL, ".mpd") {
+	if !isMPDPath(targetAudioURL) {
 		return fmt.Errorf("unsupported audio URL format (expected .mpd): %s", targetAudioURL)
 	}
 
@@ -238,7 +250,7 @@ func downloadAudioWithProgress(audioURL, videoURL, audioFilename string, concurr
 		targetAudioURL = videoURL
 	}
 
-	if !strings.HasSuffix(targetAudioURL, ".mpd") {
+	if !isMPDPath(targetAudioURL) {
 		return fmt.Errorf("unsupported audio URL format (expected .mpd): %s", targetAudioURL)
 	}
 
@@ -338,80 +350,95 @@ func downloadAudioSegmentsWithProgressAndContext(ctx context.Context, mpdPath, o
 	})
 }
 
-// validateDownloadedFiles performs basic file size validation
-func validateDownloadedFiles(videoFile, audioFile string, expectedDuration time.Duration) error {
-	// Check video file exists and has reasonable size
-	videoInfo, err := os.Stat(videoFile)
+// validateMediaFile checks that a media file exists, is non-empty, contains a valid
+// stream of the expected mediaType ("audio" or "video"), and reports a positive duration via ffprobe.
+func validateMediaFile(file, mediaType string) (time.Duration, error) {
+	info, err := os.Stat(file)
 	if err != nil {
-		return fmt.Errorf("video file not found: %v", err)
+		return 0, fmt.Errorf("%s file not found: %v", mediaType, err)
+	}
+	if info.Size() == 0 {
+		return 0, fmt.Errorf("%s file is empty", mediaType)
 	}
 
-	audioInfo, err := os.Stat(audioFile)
+	streamSpec := "a:0"
+	if mediaType == "video" {
+		streamSpec = "v:0"
+	}
+
+	cmd := exec.Command("ffprobe",
+		"-v", "error",
+		"-select_streams", streamSpec,
+		"-show_entries", "stream=codec_type:format=duration",
+		"-of", "default=noprint_wrappers=1",
+		file)
+
+	output, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("audio file not found: %v", err)
+		return 0, fmt.Errorf("ffprobe failed on %s: %v (%s)", mediaType, err, strings.TrimSpace(string(output)))
 	}
 
-	// Calculate minimum expected sizes based on duration (rough estimates)
-	// For 59 minutes: video ~400MB (1080p), audio ~55MB (128kbps AAC)
-	durationMinutes := expectedDuration.Minutes()
-	minVideoSize := int64(durationMinutes * 7 * 1024 * 1024)   // ~7MB per minute for 1080p
-	minAudioSize := int64(durationMinutes * 0.9 * 1024 * 1024) // ~0.9MB per minute for 128kbps audio
-
-	if videoInfo.Size() < minVideoSize {
-		return fmt.Errorf("video file too small: %.1f MB (expected >%.1f MB for %.0f min video)",
-			float64(videoInfo.Size())/(1024*1024),
-			float64(minVideoSize)/(1024*1024),
-			durationMinutes)
+	var hasStream bool
+	var duration float64
+	var hasDuration bool
+	expectedCodecLine := "codec_type=" + mediaType
+	for _, line := range strings.Split(string(output), "\n") {
+		line = strings.TrimSpace(line)
+		if line == expectedCodecLine {
+			hasStream = true
+		} else if strings.HasPrefix(line, "duration=") {
+			val := strings.TrimPrefix(line, "duration=")
+			if val != "" && val != "N/A" {
+				if parsed, parseErr := strconv.ParseFloat(val, 64); parseErr == nil {
+					duration = parsed
+					hasDuration = true
+				}
+			}
+		}
 	}
 
-	if audioInfo.Size() < minAudioSize {
-		return fmt.Errorf("audio file too small: %.1f MB (expected >%.1f MB for %.0f min audio)",
-			float64(audioInfo.Size())/(1024*1024),
-			float64(minAudioSize)/(1024*1024),
-			durationMinutes)
+	if !hasStream {
+		return 0, fmt.Errorf("no valid %s stream found in file", mediaType)
+	}
+	if !hasDuration || duration <= 0 {
+		return 0, fmt.Errorf("%s file has invalid or zero duration", mediaType)
 	}
 
+	return time.Duration(duration * float64(time.Second)), nil
+}
+
+// validateAVDurationMatch ensures audio and video durations are reasonably consistent,
+// catching truncated downloads without assuming any fixed programme length.
+func validateAVDurationMatch(videoDur, audioDur time.Duration) error {
+	diff := videoDur - audioDur
+	if diff < 0 {
+		diff = -diff
+	}
+	longer := videoDur
+	if audioDur > longer {
+		longer = audioDur
+	}
+
+	// Allow 10% tolerance or 5 seconds (whichever is larger) for container/segment rounding.
+	tolerance := longer / 10
+	if tolerance < 5*time.Second {
+		tolerance = 5 * time.Second
+	}
+
+	if diff > tolerance {
+		return fmt.Errorf("video (%v) and audio (%v) durations differ by more than %v",
+			videoDur.Round(time.Second),
+			audioDur.Round(time.Second),
+			tolerance.Round(time.Second))
+	}
 	return nil
 }
 
-// validateMediaDuration uses ffprobe to verify media duration
-func validateMediaDuration(file string, expectedDuration time.Duration, mediaType string) error {
-	// Use ffprobe to get actual duration
-	cmd := exec.Command("ffprobe",
-		"-v", "error",
-		"-show_entries", "format=duration",
-		"-of", "default=noprint_wrappers=1:nokey=1",
-		file)
-
-	output, err := cmd.Output()
-	if err != nil {
-		return fmt.Errorf("ffprobe failed on %s: %v", mediaType, err)
-	}
-
-	durationStr := strings.TrimSpace(string(output))
-	if durationStr == "" || durationStr == "N/A" {
-		return fmt.Errorf("%s file has no duration information", mediaType)
-	}
-
-	duration, err := strconv.ParseFloat(durationStr, 64)
-	if err != nil {
-		return fmt.Errorf("invalid duration in %s: %v", mediaType, err)
-	}
-
-	actualDuration := time.Duration(duration * float64(time.Second))
-
-	// Allow 5% tolerance
-	minDuration := expectedDuration * 95 / 100
-
-	if actualDuration < minDuration {
-		return fmt.Errorf("%s duration too short: got %v, expected ~%v (minimum %v)",
-			mediaType,
-			actualDuration.Round(time.Second),
-			expectedDuration.Round(time.Second),
-			minDuration.Round(time.Second))
-	}
-
-	return nil
+// validateAudioFile checks that an audio file exists, is non-empty, contains a valid
+// audio stream, and reports a positive duration via ffprobe.
+func validateAudioFile(file string) error {
+	_, err := validateMediaFile(file, "audio")
+	return err
 }
 
 // muxStreams combines video and audio (and optionally subtitles) into final MP4.
@@ -457,6 +484,63 @@ func muxStreams(tsFilename, audioFilename, srtFilename, outputFilename string) e
 	return nil
 }
 
+// remuxAudioToM4A remuxes concatenated DASH audio segments into a clean, faststart M4A container.
+// Uses -f mp4 explicitly so it works with minimal FFmpeg builds that omit the ipod muxer.
+func remuxAudioToM4A(inputPath, outputPath string) error {
+	cmd := exec.Command("ffmpeg",
+		"-y", "-loglevel", "error",
+		"-i", inputPath,
+		"-vn", "-c:a", "copy",
+		"-movflags", "+faststart",
+		"-f", "mp4",
+		outputPath)
+
+	var stderrBuf bytes.Buffer
+	cmd.Stderr = &stderrBuf
+
+	if err := cmd.Run(); err != nil {
+		os.Remove(outputPath)
+		ffmpegErr := strings.TrimSpace(stderrBuf.String())
+		if ffmpegErr != "" {
+			return fmt.Errorf("audio remux failed: %v: %s", err, ffmpegErr)
+		}
+		return fmt.Errorf("audio remux failed: %v", err)
+	}
+
+	return nil
+}
+
+// DownloadAudioStream downloads a DASH audio-only stream (e.g. BBC Sounds) in 2 steps:
+// 1) Download DASH audio segments concurrently to a temp file
+// 2) Validate with ffprobe and remux cleanly to an M4A container
+func DownloadAudioStream(audioURL, outputFilename string, concurrentSegments int) error {
+	if !isMPDPath(audioURL) {
+		return fmt.Errorf("unsupported audio URL format (expected .mpd): %s", audioURL)
+	}
+
+	tempAudioPath := outputFilename + ".tmp.m4a"
+	defer os.Remove(tempAudioPath)
+
+	fmt.Println("\nStep 1/2: Downloading Audio...")
+	if err := downloadAudioSegments(audioURL, tempAudioPath, concurrentSegments); err != nil {
+		return fmt.Errorf("audio download failed: %v", err)
+	}
+	fmt.Println("\n  [Audio] Download Complete!")
+
+	fmt.Println("\nStep 2/2: Validating and finalizing M4A...")
+	if err := validateAudioFile(tempAudioPath); err != nil {
+		return fmt.Errorf("audio validation failed: %v", err)
+	}
+	fmt.Println("  ✓ Audio validated")
+
+	if err := remuxAudioToM4A(tempAudioPath, outputFilename); err != nil {
+		return err
+	}
+	fmt.Println("  ✓ M4A finalized!")
+
+	return nil
+}
+
 // DownloadStream downloads video and audio (and subtitles if available), then muxes them.
 func DownloadStream(videoURL, audioURL, subtitleURL, outputFilename string, concurrentSegments int) error {
 	return downloadSequential(videoURL, audioURL, subtitleURL, outputFilename, concurrentSegments)
@@ -467,7 +551,6 @@ func downloadSequential(videoURL, audioURL, subtitleURL, outputFilename string, 
 	tsFilename := outputFilename + ".ts"
 	audioFilename := outputFilename + ".m4a"
 	srtTempFilename := strings.TrimSuffix(outputFilename, ".mp4") + ".srt"
-	expectedDuration := 59*time.Minute + 8*time.Second // ~59:08 for BBC content
 
 	// Download Audio, Video, and Subtitles concurrently
 	fmt.Println("\nStep 1/3: Downloading Audio and Video concurrently...")
@@ -582,7 +665,8 @@ func downloadSequential(videoURL, audioURL, subtitleURL, outputFilename string, 
 	fmt.Println("\nStep 2/3: Validating downloads...")
 
 	// Validate audio
-	if err := validateMediaDuration(audioFilename, expectedDuration, "audio"); err != nil {
+	audioDur, err := validateMediaFile(audioFilename, "audio")
+	if err != nil {
 		os.Remove(audioFilename)
 		os.Remove(tsFilename)
 		os.Remove(srtTempFilename)
@@ -591,19 +675,19 @@ func downloadSequential(videoURL, audioURL, subtitleURL, outputFilename string, 
 	fmt.Println("  ✓ Audio validated")
 
 	// Validate video
-	if err := validateMediaDuration(tsFilename, expectedDuration, "video"); err != nil {
+	videoDur, err := validateMediaFile(tsFilename, "video")
+	if err != nil {
 		os.Remove(tsFilename)
 		os.Remove(audioFilename)
 		os.Remove(srtTempFilename)
 		return fmt.Errorf("video validation failed: %v", err)
 	}
 
-	// Additional file size check
-	if err := validateDownloadedFiles(tsFilename, audioFilename, expectedDuration); err != nil {
+	if err := validateAVDurationMatch(videoDur, audioDur); err != nil {
 		os.Remove(tsFilename)
 		os.Remove(audioFilename)
 		os.Remove(srtTempFilename)
-		return fmt.Errorf("file size validation failed: %v", err)
+		return fmt.Errorf("duration consistency validation failed: %v", err)
 	}
 	fmt.Println("  ✓ Video validated")
 

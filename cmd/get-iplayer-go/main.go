@@ -96,18 +96,30 @@ func runCLI(input string) {
 
 	// Best stream is already first due to sorting
 	bestStream := streams[0]
+	mediaType := bestStream.MediaType
+	if mediaType == "" {
+		mediaType = "video"
+	}
+
 	fmt.Printf("Found %d streams%s, selecting best quality: %s @ %d kbps (%s)\n",
 		len(streams), formatBreakdown, bestStream.Resolution, bestStream.Bitrate, bestStream.Format)
 
 	// Generate human-readable filename if metadata available, otherwise use PID
-	filename := generateFilename(pid, bestStream.Metadata)
+	filename := generateFilenameForMedia(pid, bestStream.Metadata, mediaType)
 	fullPath := getDownloadPath(filename)
 	fmt.Printf("\nStarting download to %s...\n", fullPath)
 
-	// Use 5 concurrent segments initially per stream (dynamically scales to 10)
+	// Use 5 concurrent segments initially per stream for video+audio (dynamically scales to 10),
+	// or 10 concurrent segments directly for audio-only downloads.
 	const concurrentSegments = 5
-	if err := DownloadStream(bestStream.URL, bestStream.AudioURL, bestStream.SubtitleURL, fullPath, concurrentSegments); err != nil {
-		log.Fatalf("Download failed: %v", err)
+	if mediaType == "audio" {
+		if err := DownloadAudioStream(bestStream.AudioURL, fullPath, concurrentSegments*2); err != nil {
+			log.Fatalf("Download failed: %v", err)
+		}
+	} else {
+		if err := DownloadStream(bestStream.URL, bestStream.AudioURL, bestStream.SubtitleURL, fullPath, concurrentSegments); err != nil {
+			log.Fatalf("Download failed: %v", err)
+		}
 	}
 
 	fmt.Println("\nDownload complete!")
@@ -115,7 +127,7 @@ func runCLI(input string) {
 	// Tag the file with metadata if available
 	if bestStream.Metadata != nil {
 		fmt.Println("\nAdding metadata tags...")
-		if err := TagMP4File(fullPath, bestStream.Metadata, bestStream.Resolution); err != nil {
+		if err := TagMediaFile(fullPath, bestStream.Metadata, bestStream.Resolution, mediaType); err != nil {
 			fmt.Printf("Warning: Tagging failed: %v\n", err)
 			fmt.Println("(File downloaded successfully, but without metadata tags)")
 		} else {
@@ -144,39 +156,50 @@ func sanitizeFilenamePart(value string) string {
 	return value
 }
 
-// generateFilename creates a human-readable filename from metadata.
+// generateFilename creates a human-readable .mp4 filename from metadata.
+func generateFilename(pid string, metadata *ProgrammeMetadata) string {
+	return generateFilenameForMedia(pid, metadata, "video")
+}
+
+// generateFilenameForMedia creates a human-readable filename from metadata with the
+// appropriate extension (.m4a for audio, .mp4 for video).
 // Format priority:
-//  1. Show.Name.SxxExx.mp4 (when show, series, and episode numbers are all present)
-//  2. Show.Name.Episode.Title.mp4 (for specials and single-series shows without series numbers)
-//  3. Show.Name.mp4 or Episode.Title.mp4 (for standalone films and one-offs)
-//  4. PID.mp4 (when metadata is unavailable)
+//  1. Show.Name.SxxExx.<ext> (when show, series, and episode numbers are all present)
+//  2. Show.Name.Episode.Title.<ext> (for specials, radio shows, and single-series shows without series numbers)
+//  3. Show.Name.<ext> or Episode.Title.<ext> (for standalone films and one-offs)
+//  4. PID.<ext> (when metadata is unavailable)
 //
 // NOTE: Series number comes from BBC metadata which may occasionally be incorrect.
-func generateFilename(pid string, metadata *ProgrammeMetadata) string {
+func generateFilenameForMedia(pid string, metadata *ProgrammeMetadata, mediaType string) string {
+	ext := "mp4"
+	if mediaType == "audio" {
+		ext = "m4a"
+	}
+
 	if metadata == nil {
-		return fmt.Sprintf("%s.mp4", pid)
+		return fmt.Sprintf("%s.%s", pid, ext)
 	}
 
 	showName := sanitizeFilenamePart(metadata.ShowName)
 	episodeTitle := sanitizeFilenamePart(metadata.EpisodeTitle)
 
 	if showName != "" && metadata.SeriesNum > 0 && metadata.EpisodeNum > 0 {
-		return fmt.Sprintf("%s.S%02dE%02d.mp4", showName, metadata.SeriesNum, metadata.EpisodeNum)
+		return fmt.Sprintf("%s.S%02dE%02d.%s", showName, metadata.SeriesNum, metadata.EpisodeNum, ext)
 	}
 
 	if showName != "" && episodeTitle != "" && !strings.EqualFold(showName, episodeTitle) {
-		return fmt.Sprintf("%s.%s.mp4", showName, episodeTitle)
+		return fmt.Sprintf("%s.%s.%s", showName, episodeTitle, ext)
 	}
 
 	if showName != "" {
-		return fmt.Sprintf("%s.mp4", showName)
+		return fmt.Sprintf("%s.%s", showName, ext)
 	}
 
 	if episodeTitle != "" {
-		return fmt.Sprintf("%s.mp4", episodeTitle)
+		return fmt.Sprintf("%s.%s", episodeTitle, ext)
 	}
 
-	return fmt.Sprintf("%s.mp4", pid)
+	return fmt.Sprintf("%s.%s", pid, ext)
 }
 
 // countStreamsByFormat returns counts of streams by format type
@@ -297,15 +320,20 @@ func processHandler(w http.ResponseWriter, r *http.Request) {
 
 	// Because we sorted streams in FindStreams, the first one is the best.
 	bestStream := &streams[0]
+	mediaType := bestStream.MediaType
+	if mediaType == "" {
+		mediaType = "video"
+	}
 
 	// Prepare metadata
 	metadata := map[string]interface{}{
-		"pid":       pid,
-		"url":       bestStream.URL,
-		"audio_url": bestStream.AudioURL,
-		"quality":   bestStream.Resolution,
-		"format":    bestStream.Format,
-		"bitrate":   bestStream.Bitrate,
+		"pid":        pid,
+		"url":        bestStream.URL,
+		"audio_url":  bestStream.AudioURL,
+		"quality":    bestStream.Resolution,
+		"format":     bestStream.Format,
+		"bitrate":    bestStream.Bitrate,
+		"media_type": mediaType,
 	}
 
 	// Add programme metadata if available
@@ -334,6 +362,7 @@ func downloadHandler(w http.ResponseWriter, r *http.Request) {
 	audioURL := r.FormValue("audio_url")
 	pid := r.FormValue("pid")
 	quality := r.FormValue("quality")
+	mediaType := r.FormValue("media_type")
 
 	// Get metadata for this PID
 	streams, err := FindStreams(pid)
@@ -343,8 +372,19 @@ func downloadHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	bestStream := &streams[0]
+	if bestStream.MediaType == "audio" {
+		mediaType = "audio"
+		if audioURL == "" {
+			audioURL = bestStream.AudioURL
+		}
+		if quality == "" {
+			quality = bestStream.Resolution
+		}
+	} else if mediaType == "" {
+		mediaType = "video"
+	}
 
-	if err := GlobalDownloadManager.StartDownload(pid, videoURL, audioURL, bestStream.SubtitleURL, bestStream.Metadata, quality); err != nil {
+	if err := GlobalDownloadManager.StartDownload(pid, videoURL, audioURL, bestStream.SubtitleURL, bestStream.Metadata, quality, mediaType); err != nil {
 		http.Error(w, fmt.Sprintf("Failed to start download: %v", err), http.StatusInternalServerError)
 		return
 	}
