@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"sort"
@@ -15,12 +14,13 @@ import (
 )
 
 const (
-	defaultSearchLimit   = 24
-	defaultPopularLimit  = 40
-	searchUserAgent      = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-	searchHTTPTimeout    = 10 * time.Second
-	searchImageRecipe    = "640x360"
-	soundsImageRecipe    = "480x480"
+	defaultSearchLimit = 24
+	defaultBrowseLimit = 24
+	maxBrowseLimit     = 40
+	searchUserAgent    = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+	searchHTTPTimeout  = 10 * time.Second
+	searchImageRecipe  = "640x360"
+	soundsImageRecipe  = "480x480"
 )
 
 // Base URLs for BBC's public JSON discovery APIs (overridable in unit tests).
@@ -40,8 +40,28 @@ type SearchResult struct {
 	Kind         string `json:"kind"`       // "show" or "episode"
 	Channel      string `json:"channel,omitempty"`
 	Category     string `json:"category,omitempty"`
+	Badge        string `json:"badge,omitempty"`
 	EpisodeCount int    `json:"episode_count,omitempty"`
 	URL          string `json:"url,omitempty"`
+}
+
+// BrowseCategory represents a browseable BBC iPlayer or BBC Sounds category.
+type BrowseCategory struct {
+	ID        string `json:"id"`
+	Title     string `json:"title"`
+	MediaType string `json:"media_type"` // "tv" or "radio"
+	Kind      string `json:"kind,omitempty"`
+}
+
+// BrowsePageResult holds one paginated page of programmes for a category.
+type BrowsePageResult struct {
+	MediaType  string         `json:"media_type"`
+	CategoryID string         `json:"category_id"`
+	Page       int            `json:"page"`
+	PerPage    int            `json:"per_page"`
+	Total      int            `json:"total,omitempty"`
+	HasMore    bool           `json:"has_more"`
+	Results    []SearchResult `json:"results"`
 }
 
 // normalizeSearchType validates and normalizes a media-type filter ("all", "tv", "radio").
@@ -55,6 +75,18 @@ func normalizeSearchType(mediaType string) (string, error) {
 		return "radio", nil
 	default:
 		return "", fmt.Errorf("invalid search type %q (expected all, tv, or radio)", mediaType)
+	}
+}
+
+// normalizeBrowseType validates and normalizes a browse media type ("tv" or "radio").
+func normalizeBrowseType(mediaType string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(mediaType)) {
+	case "", "tv", "iplayer", "video":
+		return "tv", nil
+	case "radio", "sounds", "audio":
+		return "radio", nil
+	default:
+		return "", fmt.Errorf("invalid browse type %q (expected tv or radio)", mediaType)
 	}
 }
 
@@ -96,15 +128,33 @@ type iblNewSearchResponse struct {
 	} `json:"new_search"`
 }
 
+type iblCategoriesResponse struct {
+	Categories []struct {
+		ID    string `json:"id"`
+		Title string `json:"title"`
+		Kind  string `json:"kind"`
+	} `json:"categories"`
+}
+
+type iblCategoryProgrammesResponse struct {
+	CategoryProgrammes struct {
+		Count    int                `json:"count"`
+		Page     int                `json:"page"`
+		PerPage  int                `json:"per_page"`
+		Elements []iblSearchProgram `json:"elements"`
+	} `json:"category_programmes"`
+}
+
 type iblSearchProgram struct {
-	ID       string `json:"id"`
-	Live     bool   `json:"live"`
-	Type     string `json:"type"`
-	Title    string `json:"title"`
-	Subtitle string `json:"subtitle"`
-	Count    int    `json:"count"`
-	Status   string `json:"status"`
-	Images   struct {
+	ID            string `json:"id"`
+	Live          bool   `json:"live"`
+	Type          string `json:"type"`
+	ProgrammeType string `json:"programme_type"`
+	Title         string `json:"title"`
+	Subtitle      string `json:"subtitle"`
+	Count         int    `json:"count"`
+	Status        string `json:"status"`
+	Images        struct {
 		Standard            string `json:"standard"`
 		Promotional         string `json:"promotional"`
 		PromotionalWithLogo string `json:"promotional_with_logo"`
@@ -114,7 +164,9 @@ type iblSearchProgram struct {
 		Medium string `json:"medium"`
 	} `json:"synopses"`
 	Labels struct {
-		Category string `json:"category"`
+		Category      string `json:"category"`
+		Editorial     string `json:"editorial"`
+		EditorialInfo string `json:"editorial_info"`
 	} `json:"labels"`
 	MasterBrand struct {
 		Titles struct {
@@ -129,18 +181,42 @@ type iblSearchProgram struct {
 		Subtitle          string `json:"subtitle"`
 		EditorialSubtitle string `json:"editorial_subtitle"`
 		Live              bool   `json:"live"`
+		Type              string `json:"type"`
 	} `json:"initial_children"`
 }
 
-func parseIPlayerSearchResponse(body []byte) ([]SearchResult, error) {
-	var payload iblNewSearchResponse
-	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil, fmt.Errorf("failed to parse iPlayer search JSON: %w", err)
+func isLiveIPlayerItem(item iblSearchProgram) bool {
+	if item.Live {
+		return true
 	}
+	if strings.EqualFold(item.Type, "live") || strings.EqualFold(item.ProgrammeType, "live") {
+		return true
+	}
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(item.ID)), "live:") {
+		return true
+	}
+	// If BBC flags all initial children as live streams, skip the item.
+	if len(item.InitialChildren) > 0 {
+		allLive := true
+		for _, child := range item.InitialChildren {
+			if !child.Live && !strings.EqualFold(child.Type, "live") {
+				allLive = false
+				break
+			}
+		}
+		if allLive {
+			return true
+		}
+	}
+	return false
+}
 
-	results := make([]SearchResult, 0, len(payload.NewSearch.Results))
-	for _, item := range payload.NewSearch.Results {
-		if item.Live || item.ID == "" {
+func parseIPlayerPrograms(items []iblSearchProgram) []SearchResult {
+	results := make([]SearchResult, 0, len(items))
+	seen := make(map[string]bool, len(items))
+
+	for _, item := range items {
+		if isLiveIPlayerItem(item) || item.ID == "" {
 			continue
 		}
 		if item.Status != "" && !strings.EqualFold(item.Status, "available") {
@@ -156,7 +232,7 @@ func parseIPlayerSearchResponse(body []byte) ([]SearchResult, error) {
 		// so clicking opens Ready to Download instead of a 1-item Season Explorer.
 		if item.Count == 1 && len(item.InitialChildren) > 0 {
 			child := item.InitialChildren[0]
-			if !child.Live && pidRegex.MatchString(strings.TrimSpace(child.ID)) {
+			if !child.Live && !strings.EqualFold(child.Type, "live") && pidRegex.MatchString(strings.TrimSpace(child.ID)) {
 				pid = strings.TrimSpace(child.ID)
 				kind = "episode"
 				itemURL = fmt.Sprintf("https://www.bbc.co.uk/iplayer/episode/%s", pid)
@@ -173,9 +249,10 @@ func parseIPlayerSearchResponse(body []byte) ([]SearchResult, error) {
 			itemURL = fmt.Sprintf("https://www.bbc.co.uk/iplayer/episode/%s", pid)
 		}
 
-		if !pidRegex.MatchString(pid) {
+		if !pidRegex.MatchString(pid) || seen[pid] {
 			continue
 		}
+		seen[pid] = true
 
 		synopsis := strings.TrimSpace(item.Synopses.Small)
 		if synopsis == "" {
@@ -198,6 +275,11 @@ func parseIPlayerSearchResponse(body []byte) ([]SearchResult, error) {
 			channel = strings.TrimSpace(item.MasterBrand.Titles.Small)
 		}
 
+		badge := strings.TrimSpace(item.Labels.EditorialInfo)
+		if badge == "" {
+			badge = strings.TrimSpace(item.Labels.Editorial)
+		}
+
 		results = append(results, SearchResult{
 			PID:          pid,
 			Title:        strings.TrimSpace(item.Title),
@@ -208,12 +290,83 @@ func parseIPlayerSearchResponse(body []byte) ([]SearchResult, error) {
 			Kind:         kind,
 			Channel:      channel,
 			Category:     strings.TrimSpace(item.Labels.Category),
+			Badge:        badge,
 			EpisodeCount: item.Count,
 			URL:          itemURL,
 		})
 	}
 
-	return results, nil
+	return results
+}
+
+func parseIPlayerSearchResponse(body []byte) ([]SearchResult, error) {
+	var payload iblNewSearchResponse
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, fmt.Errorf("failed to parse iPlayer search JSON: %w", err)
+	}
+	return parseIPlayerPrograms(payload.NewSearch.Results), nil
+}
+
+func parseIPlayerCategoriesResponse(body []byte) ([]BrowseCategory, error) {
+	var payload iblCategoriesResponse
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, fmt.Errorf("failed to parse iPlayer categories JSON: %w", err)
+	}
+
+	categories := []BrowseCategory{
+		{ID: "popular", Title: "Popular", MediaType: "tv", Kind: "featured"},
+	}
+
+	seen := map[string]bool{"popular": true}
+	for _, cat := range payload.Categories {
+		id := strings.TrimSpace(cat.ID)
+		title := strings.TrimSpace(cat.Title)
+		kind := strings.ToLower(strings.TrimSpace(cat.Kind))
+		if id == "" || title == "" || seen[id] {
+			continue
+		}
+		// Omit accessibility duplicate filters (audio-described / signed) to keep browsing focused.
+		if kind == "accessibility" {
+			continue
+		}
+		seen[id] = true
+		categories = append(categories, BrowseCategory{
+			ID:        id,
+			Title:     title,
+			MediaType: "tv",
+			Kind:      kind,
+		})
+	}
+
+	return categories, nil
+}
+
+func parseIPlayerCategoryProgrammesResponse(body []byte, categoryID string, page, perPage int) (*BrowsePageResult, error) {
+	var payload iblCategoryProgrammesResponse
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, fmt.Errorf("failed to parse iPlayer category programmes JSON: %w", err)
+	}
+
+	cp := payload.CategoryProgrammes
+	if cp.Page > 0 {
+		page = cp.Page
+	}
+	if cp.PerPage > 0 {
+		perPage = cp.PerPage
+	}
+
+	results := parseIPlayerPrograms(cp.Elements)
+	hasMore := cp.Count > page*perPage && len(cp.Elements) > 0
+
+	return &BrowsePageResult{
+		MediaType:  "tv",
+		CategoryID: categoryID,
+		Page:       page,
+		PerPage:    perPage,
+		Total:      cp.Count,
+		HasMore:    hasMore,
+		Results:    results,
+	}, nil
 }
 
 // --- BBC Sounds (RMS) response structures ---
@@ -226,6 +379,21 @@ type rmsSearchModule struct {
 	ID   string          `json:"id"`
 	Type string          `json:"type"`
 	Data []rmsSearchItem `json:"data"`
+}
+
+type rmsCategoriesResponse struct {
+	Data []struct {
+		ID           string `json:"id"`
+		Title        string `json:"title"`
+		CategoryType string `json:"category_type"`
+	} `json:"data"`
+}
+
+type rmsPlayableListResponse struct {
+	Total  int             `json:"total"`
+	Limit  int             `json:"limit"`
+	Offset int             `json:"offset"`
+	Data   []rmsSearchItem `json:"data"`
 }
 
 type rmsSearchItem struct {
@@ -247,6 +415,16 @@ type rmsSearchItem struct {
 		ShortTitle string `json:"short_title"`
 		Title      string `json:"title"`
 	} `json:"network"`
+	Container *struct {
+		Type     string `json:"type"`
+		ID       string `json:"id"`
+		URN      string `json:"urn"`
+		Title    string `json:"title"`
+		Synopses struct {
+			Short  string `json:"short"`
+			Medium string `json:"medium"`
+		} `json:"synopses"`
+	} `json:"container"`
 	PlayableCount int `json:"playable_count"`
 }
 
@@ -254,6 +432,27 @@ func parseSoundsSearchResponse(body []byte) ([]SearchResult, error) {
 	var payload rmsInlineSearchResponse
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return nil, fmt.Errorf("failed to parse BBC Sounds search JSON: %w", err)
+	}
+
+	// Pass 1: collect all Show PIDs from container_search so we can skip redundant
+	// individual episodes from playable_search when their parent Show is already listed.
+	showPIDs := make(map[string]bool)
+	for _, mod := range payload.Data {
+		if mod.ID != "container_search" {
+			continue
+		}
+		for _, item := range mod.Data {
+			if item.Type != "container_item" {
+				continue
+			}
+			pid := strings.TrimSpace(item.ID)
+			if !pidRegex.MatchString(pid) {
+				pid = extractPIDFromURN(item.URN)
+			}
+			if pidRegex.MatchString(pid) {
+				showPIDs[pid] = true
+			}
+		}
 	}
 
 	var results []SearchResult
@@ -276,6 +475,15 @@ func parseSoundsSearchResponse(body []byte) ([]SearchResult, error) {
 				// For playable_item, item.ID is the version PID (VPID); extract the episode PID from urn.
 				if strings.Contains(strings.ToLower(item.URN), ":live:") {
 					continue
+				}
+				if item.Container != nil {
+					parentPID := strings.TrimSpace(item.Container.ID)
+					if !pidRegex.MatchString(parentPID) {
+						parentPID = extractPIDFromURN(item.Container.URN)
+					}
+					if showPIDs[parentPID] {
+						continue
+					}
 				}
 				pid = extractPIDFromURN(item.URN)
 				kind = "episode"
@@ -332,23 +540,179 @@ func parseSoundsSearchResponse(body []byte) ([]SearchResult, error) {
 	return results, nil
 }
 
+func parseSoundsCategoriesResponse(body []byte) ([]BrowseCategory, error) {
+	var payload rmsCategoriesResponse
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, fmt.Errorf("failed to parse BBC Sounds categories JSON: %w", err)
+	}
+
+	allowedFormats := map[string]bool{
+		"podcasts":      true,
+		"documentaries": true,
+		"audiobooks":    true,
+	}
+
+	var categories []BrowseCategory
+	seen := make(map[string]bool)
+	for _, cat := range payload.Data {
+		id := strings.TrimSpace(cat.ID)
+		title := strings.TrimSpace(cat.Title)
+		catType := strings.ToLower(strings.TrimSpace(cat.CategoryType))
+		if id == "" || title == "" || seen[id] || id == "weather" {
+			continue
+		}
+		if catType != "genre" && !allowedFormats[id] {
+			continue
+		}
+		seen[id] = true
+		categories = append(categories, BrowseCategory{
+			ID:        id,
+			Title:     title,
+			MediaType: "radio",
+			Kind:      catType,
+		})
+	}
+
+	// Put Podcasts first as a natural entry point, then sort remaining alphabetically.
+	sort.SliceStable(categories, func(i, j int) bool {
+		if categories[i].ID == "podcasts" {
+			return true
+		}
+		if categories[j].ID == "podcasts" {
+			return false
+		}
+		return strings.ToLower(categories[i].Title) < strings.ToLower(categories[j].Title)
+	})
+
+	return categories, nil
+}
+
+func parseSoundsCategoryProgrammesResponse(body []byte, categoryID string, page, perPage int) (*BrowsePageResult, error) {
+	var payload rmsPlayableListResponse
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, fmt.Errorf("failed to parse BBC Sounds category programmes JSON: %w", err)
+	}
+
+	seen := make(map[string]bool, len(payload.Data))
+	results := make([]SearchResult, 0, len(payload.Data))
+
+	for _, item := range payload.Data {
+		if item.Type != "playable_item" {
+			continue
+		}
+		if strings.Contains(strings.ToLower(item.URN), ":live:") {
+			continue
+		}
+
+		// Prefer the parent brand/series container PID so browsing shows lets users pick episodes,
+		// falling back to the standalone episode PID when there is no container.
+		var pid, kind, itemURL, title, subtitle, synopsis string
+		if item.Container != nil {
+			containerPID := strings.TrimSpace(item.Container.ID)
+			if !pidRegex.MatchString(containerPID) {
+				containerPID = extractPIDFromURN(item.Container.URN)
+			}
+			if pidRegex.MatchString(containerPID) {
+				pid = containerPID
+				kind = "show"
+				if strings.EqualFold(item.Container.Type, "series") {
+					itemURL = fmt.Sprintf("https://www.bbc.co.uk/sounds/series/%s", pid)
+				} else {
+					itemURL = fmt.Sprintf("https://www.bbc.co.uk/sounds/brand/%s", pid)
+				}
+				title = strings.TrimSpace(item.Container.Title)
+				synopsis = strings.TrimSpace(item.Container.Synopses.Short)
+				if synopsis == "" {
+					synopsis = strings.TrimSpace(item.Container.Synopses.Medium)
+				}
+			}
+		}
+
+		if pid == "" {
+			pid = extractPIDFromURN(item.URN)
+			kind = "episode"
+			itemURL = fmt.Sprintf("https://www.bbc.co.uk/sounds/play/%s", pid)
+		}
+
+		if !pidRegex.MatchString(pid) || seen[pid] {
+			continue
+		}
+		seen[pid] = true
+
+		if title == "" {
+			title = strings.TrimSpace(item.Titles.Primary)
+		}
+		if kind == "episode" {
+			if et := strings.TrimSpace(item.Titles.EntityTitle); et != "" && !strings.EqualFold(et, title) {
+				subtitle = et
+			} else if sec := strings.TrimSpace(item.Titles.Secondary); sec != "" && !strings.EqualFold(sec, title) {
+				subtitle = sec
+			}
+		}
+		if synopsis == "" {
+			synopsis = strings.TrimSpace(item.Synopses.Short)
+			if synopsis == "" {
+				synopsis = strings.TrimSpace(item.Synopses.Medium)
+			}
+		}
+
+		channel := strings.TrimSpace(item.Network.ShortTitle)
+		if channel == "" {
+			channel = strings.TrimSpace(item.Network.Title)
+		}
+
+		results = append(results, SearchResult{
+			PID:       pid,
+			Title:     title,
+			Subtitle:  subtitle,
+			Synopsis:  synopsis,
+			ImageURL:  formatBBCImageURL(item.ImageURL, soundsImageRecipe),
+			MediaType: "radio",
+			Kind:      kind,
+			Channel:   channel,
+			URL:       itemURL,
+		})
+	}
+
+	limit := payload.Limit
+	if limit <= 0 {
+		limit = perPage
+	}
+	offset := payload.Offset
+	hasMore := payload.Total > offset+limit && len(payload.Data) > 0
+
+	return &BrowsePageResult{
+		MediaType:  "radio",
+		CategoryID: categoryID,
+		Page:       page,
+		PerPage:    perPage,
+		Total:      payload.Total,
+		HasMore:    hasMore,
+		Results:    results,
+	}, nil
+}
+
 // --- BBC iPlayer Popular (iBL) response structures ---
 
 type iblPopularResponse struct {
 	GroupEpisodes struct {
 		Count    int                 `json:"count"`
+		Page     int                 `json:"page"`
+		PerPage  int                 `json:"per_page"`
 		Elements []iblPopularElement `json:"elements"`
 	} `json:"group_episodes"`
 }
 
 type iblPopularElement struct {
-	ID       string `json:"id"`
-	TleoID   string `json:"tleo_id"`
-	Live     bool   `json:"live"`
-	Title    string `json:"title"`
-	Subtitle string `json:"subtitle"`
-	Status   string `json:"status"`
-	Images   struct {
+	ID            string `json:"id"`
+	TleoID        string `json:"tleo_id"`
+	Live          bool   `json:"live"`
+	Type          string `json:"type"`
+	ProgrammeType string `json:"programme_type"`
+	Title         string `json:"title"`
+	Subtitle      string `json:"subtitle"`
+	Status        string `json:"status"`
+	Images        struct {
 		Standard            string `json:"standard"`
 		Promotional         string `json:"promotional"`
 		PromotionalWithLogo string `json:"promotional_with_logo"`
@@ -358,7 +722,9 @@ type iblPopularElement struct {
 		Medium string `json:"medium"`
 	} `json:"synopses"`
 	Labels struct {
-		Category string `json:"category"`
+		Category      string `json:"category"`
+		Editorial     string `json:"editorial"`
+		EditorialInfo string `json:"editorial_info"`
 	} `json:"labels"`
 	MasterBrand struct {
 		Titles struct {
@@ -369,16 +735,24 @@ type iblPopularElement struct {
 	} `json:"master_brand"`
 }
 
-func parsePopularTVResponse(body []byte) ([]SearchResult, error) {
+func parsePopularTVResponse(body []byte, page, perPage int) (*BrowsePageResult, error) {
 	var payload iblPopularResponse
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return nil, fmt.Errorf("failed to parse iPlayer popular JSON: %w", err)
 	}
 
+	ge := payload.GroupEpisodes
+	if ge.Page > 0 {
+		page = ge.Page
+	}
+	if ge.PerPage > 0 {
+		perPage = ge.PerPage
+	}
+
 	seen := make(map[string]bool)
-	results := make([]SearchResult, 0, len(payload.GroupEpisodes.Elements))
-	for _, el := range payload.GroupEpisodes.Elements {
-		if el.Live {
+	results := make([]SearchResult, 0, len(ge.Elements))
+	for _, el := range ge.Elements {
+		if el.Live || strings.EqualFold(el.Type, "live") || strings.EqualFold(el.ProgrammeType, "live") {
 			continue
 		}
 		if el.Status != "" && !strings.EqualFold(el.Status, "available") {
@@ -426,6 +800,11 @@ func parsePopularTVResponse(body []byte) ([]SearchResult, error) {
 			channel = strings.TrimSpace(el.MasterBrand.Titles.Small)
 		}
 
+		badge := strings.TrimSpace(el.Labels.EditorialInfo)
+		if badge == "" {
+			badge = strings.TrimSpace(el.Labels.Editorial)
+		}
+
 		results = append(results, SearchResult{
 			PID:       pid,
 			Title:     strings.TrimSpace(el.Title),
@@ -436,11 +815,22 @@ func parsePopularTVResponse(body []byte) ([]SearchResult, error) {
 			Kind:      kind,
 			Channel:   channel,
 			Category:  strings.TrimSpace(el.Labels.Category),
+			Badge:     badge,
 			URL:       itemURL,
 		})
 	}
 
-	return results, nil
+	hasMore := ge.Count > page*perPage && len(ge.Elements) > 0
+
+	return &BrowsePageResult{
+		MediaType:  "tv",
+		CategoryID: "popular",
+		Page:       page,
+		PerPage:    perPage,
+		Total:      ge.Count,
+		HasMore:    hasMore,
+		Results:    results,
+	}, nil
 }
 
 func searchIPlayerTV(client *http.Client, query string) ([]SearchResult, error) {
@@ -581,51 +971,82 @@ func SearchBBC(query, mediaType string, limit int) ([]SearchResult, error) {
 	}
 }
 
-// FetchPopularTV returns popular BBC iPlayer programmes.
-func FetchPopularTV(limit int) ([]SearchResult, error) {
-	if limit <= 0 {
-		limit = defaultPopularLimit
-	}
-	client := &http.Client{Timeout: searchHTTPTimeout}
-	popularURL := fmt.Sprintf("%s/ibl/v1/groups/popular/episodes?per_page=%d", strings.TrimRight(iblAPIBaseURL, "/"), limit)
-	body, err := fetchSearchJSON(client, popularURL)
-	if err != nil {
-		return nil, fmt.Errorf("failed to fetch popular programmes: %w", err)
-	}
-	results, err := parsePopularTVResponse(body)
+// FetchBrowseCategories returns the available browse categories for "tv" (iPlayer) or "radio" (Sounds).
+func FetchBrowseCategories(mediaType string) ([]BrowseCategory, error) {
+	normType, err := normalizeBrowseType(mediaType)
 	if err != nil {
 		return nil, err
 	}
-	if len(results) > limit {
-		results = results[:limit]
+
+	client := &http.Client{Timeout: searchHTTPTimeout}
+	if normType == "radio" {
+		catURL := fmt.Sprintf("%s/v2/categories?limit=100", strings.TrimRight(rmsAPIBaseURL, "/"))
+		body, err := fetchSearchJSON(client, catURL)
+		if err != nil {
+			return nil, fmt.Errorf("failed to fetch BBC Sounds categories: %w", err)
+		}
+		return parseSoundsCategoriesResponse(body)
 	}
-	return results, nil
+
+	catURL := fmt.Sprintf("%s/ibl/v1/categories", strings.TrimRight(iblAPIBaseURL, "/"))
+	body, err := fetchSearchJSON(client, catURL)
+	if err != nil {
+		return nil, fmt.Errorf("failed to fetch iPlayer categories: %w", err)
+	}
+	return parseIPlayerCategoriesResponse(body)
 }
 
-// FetchLuckyResult implements "I'm Feeling Lucky":
-// - If query is non-empty, returns the top matching search result.
-// - If query is empty, returns a random popular BBC iPlayer programme.
-func FetchLuckyResult(query, mediaType string) (*SearchResult, error) {
-	query = strings.TrimSpace(query)
-	if query != "" {
-		results, err := SearchBBC(query, mediaType, 1)
-		if err != nil {
-			return nil, err
-		}
-		if len(results) == 0 {
-			return nil, fmt.Errorf("no results found for %q", query)
-		}
-		res := results[0]
-		return &res, nil
-	}
-
-	popular, err := FetchPopularTV(defaultPopularLimit)
+// FetchBrowseCategory fetches a paginated list of on-demand programmes in a category,
+// omitting live streams.
+func FetchBrowseCategory(mediaType, categoryID string, page, perPage int) (*BrowsePageResult, error) {
+	normType, err := normalizeBrowseType(mediaType)
 	if err != nil {
 		return nil, err
 	}
-	if len(popular) == 0 {
-		return nil, errors.New("no popular programmes available")
+
+	categoryID = strings.TrimSpace(categoryID)
+	if categoryID == "" {
+		return nil, errors.New("category ID cannot be empty")
 	}
-	pick := popular[rand.IntN(len(popular))]
-	return &pick, nil
+
+	if page < 1 {
+		page = 1
+	}
+	if perPage <= 0 {
+		perPage = defaultBrowseLimit
+	}
+	if perPage > maxBrowseLimit {
+		perPage = maxBrowseLimit
+	}
+
+	client := &http.Client{Timeout: searchHTTPTimeout}
+
+	if normType == "radio" {
+		offset := (page - 1) * perPage
+		browseURL := fmt.Sprintf("%s/v2/programmes/playable?category=%s&tleoDistinct=true&limit=%d&offset=%d",
+			strings.TrimRight(rmsAPIBaseURL, "/"), url.QueryEscape(categoryID), perPage, offset)
+		body, err := fetchSearchJSON(client, browseURL)
+		if err != nil {
+			return nil, fmt.Errorf("failed to browse BBC Sounds category %q: %w", categoryID, err)
+		}
+		return parseSoundsCategoryProgrammesResponse(body, categoryID, page, perPage)
+	}
+
+	if strings.EqualFold(categoryID, "popular") {
+		popularURL := fmt.Sprintf("%s/ibl/v1/groups/popular/episodes?page=%d&per_page=%d",
+			strings.TrimRight(iblAPIBaseURL, "/"), page, perPage)
+		body, err := fetchSearchJSON(client, popularURL)
+		if err != nil {
+			return nil, fmt.Errorf("failed to fetch popular iPlayer programmes: %w", err)
+		}
+		return parsePopularTVResponse(body, page, perPage)
+	}
+
+	browseURL := fmt.Sprintf("%s/ibl/v1/categories/%s/programmes?page=%d&per_page=%d&sort=recent",
+		strings.TrimRight(iblAPIBaseURL, "/"), url.PathEscape(categoryID), page, perPage)
+	body, err := fetchSearchJSON(client, browseURL)
+	if err != nil {
+		return nil, fmt.Errorf("failed to browse iPlayer category %q: %w", categoryID, err)
+	}
+	return parseIPlayerCategoryProgrammesResponse(body, categoryID, page, perPage)
 }

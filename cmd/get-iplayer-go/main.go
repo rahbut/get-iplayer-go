@@ -41,12 +41,14 @@ func getDownloadPath(filename string) string {
 func printUsage() {
 	fmt.Println("Usage: get-iplayer-go <PID or URL>")
 	fmt.Println("       get-iplayer-go search [options] <query>")
+	fmt.Println("       get-iplayer-go browse [options] [category]")
 	fmt.Println("       get-iplayer-go episodes [options] <PID or URL>")
 	fmt.Println("       get-iplayer-go web")
 	fmt.Println("")
 	fmt.Println("Commands:")
 	fmt.Println("  <PID or URL>  Download an episode by PID or BBC iPlayer/Sounds URL.")
 	fmt.Println("  search        Search BBC iPlayer & BBC Sounds (non-interactive).")
+	fmt.Println("  browse        List categories or browse programmes in a category (non-interactive).")
 	fmt.Println("  episodes      List episodes for a brand/series PID or URL (non-interactive).")
 	fmt.Println("  web           Start the web server interface.")
 }
@@ -66,6 +68,9 @@ func main() {
 		return
 	case "search":
 		runSearchCLI(os.Args[2:])
+		return
+	case "browse":
+		runBrowseCLI(os.Args[2:])
 		return
 	case "episodes":
 		runEpisodesCLI(os.Args[2:])
@@ -156,11 +161,85 @@ func writeSeriesEpisodes(w io.Writer, series *SeriesResult, asJSON, quiet bool) 
 	}
 
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "PID\tTITLE\tSUBTITLE")
+	fmt.Fprintln(tw, "PID\tDATE\tDURATION\tTITLE\tSUBTITLE")
 	for _, ep := range series.Episodes {
-		fmt.Fprintf(tw, "%s\t%s\t%s\n", ep.ID, ep.Title, ep.Subtitle)
+		date := ep.ReleaseDate
+		if date == "" {
+			date = "-"
+		}
+		dur := ep.Duration
+		if dur == "" {
+			dur = "-"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", ep.ID, date, dur, ep.Title, ep.Subtitle)
 	}
 	return tw.Flush()
+}
+
+func writeBrowseCategories(w io.Writer, categories []BrowseCategory, asJSON, quiet bool) error {
+	if asJSON {
+		if categories == nil {
+			categories = []BrowseCategory{}
+		}
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(categories)
+	}
+	if quiet {
+		for _, c := range categories {
+			fmt.Fprintln(w, c.ID)
+		}
+		return nil
+	}
+	if len(categories) == 0 {
+		fmt.Fprintln(w, "No categories found.")
+		return nil
+	}
+
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "ID\tTYPE\tTITLE")
+	for _, c := range categories {
+		fmt.Fprintf(tw, "%s\t%s\t%s\n", c.ID, c.MediaType, c.Title)
+	}
+	return tw.Flush()
+}
+
+func runBrowseCLI(args []string) {
+	fs := flag.NewFlagSet("browse", flag.ExitOnError)
+	mediaType := fs.String("type", "tv", "Media type to browse: tv or radio")
+	page := fs.Int("page", 1, "Page number to fetch")
+	limit := fs.Int("limit", defaultBrowseLimit, "Maximum number of programmes per page")
+	asJSON := fs.Bool("json", false, "Output results as JSON")
+	quiet := fs.Bool("q", false, "Output only IDs/PIDs, one per line")
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, "Usage: get-iplayer-go browse [options] [category]")
+		fmt.Fprintln(os.Stderr, "\nOmit [category] to list available categories.")
+		fmt.Fprintln(os.Stderr, "\nOptions:")
+		fs.PrintDefaults()
+	}
+
+	_ = fs.Parse(args)
+
+	if fs.NArg() == 0 {
+		categories, err := FetchBrowseCategories(*mediaType)
+		if err != nil {
+			log.Fatalf("Browse error: %v", err)
+		}
+		if err := writeBrowseCategories(os.Stdout, categories, *asJSON, *quiet); err != nil {
+			log.Fatalf("Output error: %v", err)
+		}
+		return
+	}
+
+	categoryID := strings.TrimSpace(fs.Arg(0))
+	pageResult, err := FetchBrowseCategory(*mediaType, categoryID, *page, *limit)
+	if err != nil {
+		log.Fatalf("Browse error: %v", err)
+	}
+
+	if err := writeSearchResults(os.Stdout, pageResult.Results, *asJSON, *quiet); err != nil {
+		log.Fatalf("Output error: %v", err)
+	}
 }
 
 func runSearchCLI(args []string) {
@@ -410,7 +489,7 @@ func startWebServer() {
 
 	http.HandleFunc("/", indexHandler)
 	http.HandleFunc("/search", searchHandler)
-	http.HandleFunc("/lucky", luckyHandler)
+	http.HandleFunc("/browse", browseHandler)
 	http.HandleFunc("/process", processHandler)
 	http.HandleFunc("/download", downloadHandler)
 	http.HandleFunc("/ws", HandleWebSocket)
@@ -497,7 +576,7 @@ func searchHandler(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func luckyHandler(w http.ResponseWriter, r *http.Request) {
+func browseHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -505,8 +584,7 @@ func luckyHandler(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 
-	query := strings.TrimSpace(r.URL.Query().Get("q"))
-	mediaType, err := normalizeSearchType(r.URL.Query().Get("type"))
+	mediaType, err := normalizeBrowseType(r.URL.Query().Get("type"))
 	if err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]interface{}{
@@ -515,18 +593,56 @@ func luckyHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := FetchLuckyResult(query, mediaType)
-	if err != nil {
-		w.WriteHeader(http.StatusNotFound)
+	categoryID := strings.TrimSpace(r.URL.Query().Get("category"))
+	if categoryID == "" {
+		categories, err := FetchBrowseCategories(mediaType)
+		if err != nil {
+			w.WriteHeader(http.StatusBadGateway)
+			json.NewEncoder(w).Encode(map[string]interface{}{
+				"error": fmt.Sprintf("Failed to load categories: %v", err),
+			})
+			return
+		}
+		if categories == nil {
+			categories = []BrowseCategory{}
+		}
 		json.NewEncoder(w).Encode(map[string]interface{}{
-			"error": err.Error(),
+			"type":       mediaType,
+			"categories": categories,
 		})
 		return
 	}
 
-	json.NewEncoder(w).Encode(map[string]interface{}{
-		"result": result,
-	})
+	page := 1
+	if rawPage := strings.TrimSpace(r.URL.Query().Get("page")); rawPage != "" {
+		if parsed, parseErr := strconv.Atoi(rawPage); parseErr == nil && parsed > 0 {
+			page = parsed
+		}
+	}
+
+	limit := defaultBrowseLimit
+	if rawLimit := strings.TrimSpace(r.URL.Query().Get("limit")); rawLimit != "" {
+		if parsed, parseErr := strconv.Atoi(rawLimit); parseErr == nil && parsed > 0 {
+			if parsed > maxBrowseLimit {
+				parsed = maxBrowseLimit
+			}
+			limit = parsed
+		}
+	}
+
+	pageResult, err := FetchBrowseCategory(mediaType, categoryID, page, limit)
+	if err != nil {
+		w.WriteHeader(http.StatusBadGateway)
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"error": fmt.Sprintf("Failed to load category: %v", err),
+		})
+		return
+	}
+	if pageResult.Results == nil {
+		pageResult.Results = []SearchResult{}
+	}
+
+	json.NewEncoder(w).Encode(pageResult)
 }
 
 func processHandler(w http.ResponseWriter, r *http.Request) {
@@ -564,12 +680,19 @@ func processHandler(w http.ResponseWriter, r *http.Request) {
 		}
 
 		json.NewEncoder(w).Encode(map[string]interface{}{
-			"is_series":        true,
-			"series_title":     series.Title,
-			"series_base_url":  series.BaseURL,
-			"series_slices":    series.Slices,
-			"current_slice_id": series.CurrentSliceID,
-			"series_episodes":  series.Episodes,
+			"is_series":             true,
+			"series_title":          series.Title,
+			"series_description":    series.Description,
+			"series_image":          series.ImageURL,
+			"series_channel":        series.Channel,
+			"series_genre":          series.Genre,
+			"series_base_url":       series.BaseURL,
+			"series_slices":         series.Slices,
+			"current_slice_id":      series.CurrentSliceID,
+			"series_total_episodes": series.TotalEpisodes,
+			"series_current_page":   series.CurrentPage,
+			"series_has_more":       series.HasMore,
+			"series_episodes":       series.Episodes,
 		})
 		return
 	}
@@ -613,6 +736,16 @@ func processHandler(w http.ResponseWriter, r *http.Request) {
 		metadata["episode_title"] = bestStream.Metadata.EpisodeTitle
 		metadata["series_num"] = bestStream.Metadata.SeriesNum
 		metadata["episode_num"] = bestStream.Metadata.EpisodeNum
+		metadata["channel"] = bestStream.Metadata.Channel
+		metadata["genre"] = bestStream.Metadata.Genre
+		if synopsis := strings.TrimSpace(bestStream.Metadata.LongSynopsis); synopsis != "" {
+			metadata["synopsis"] = synopsis
+		} else if synopsis := strings.TrimSpace(bestStream.Metadata.ShortSynopsis); synopsis != "" {
+			metadata["synopsis"] = synopsis
+		}
+		if relDate := formatBBCDate(bestStream.Metadata.FirstBroadcast); relDate != "" {
+			metadata["release_date"] = relDate
+		}
 
 		// Add thumbnail URL if available
 		if bestStream.Metadata.ThumbnailPID != "" {

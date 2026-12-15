@@ -175,8 +175,15 @@
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" />
                 </svg>
             </button>
-            <h1 class="text-4xl font-bold text-gray-800 dark:text-gray-100 mb-2">get-iplayer-go</h1>
-            <p class="text-gray-600 dark:text-gray-400">Download BBC iPlayer programmes in 1080p &amp; BBC Sounds audio</p>
+            <h1 class="text-4xl font-bold text-gray-800 dark:text-gray-100 mb-2">
+                <button
+                    type="button"
+                    onclick="goHome()"
+                    title="Return to home"
+                    class="hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-lg px-2"
+                >get-iplayer-go</button>
+            </h1>
+            <p class="text-gray-600 dark:text-gray-400">Download BBC iPlayer programmes &amp; BBC Sounds audio</p>
         </div>
 
         <!-- Main Card -->
@@ -203,21 +210,21 @@
                             Search
                         </button>
                         <button
-                            id="luckyBtn"
+                            id="browseBtn"
                             type="button"
-                            onclick="feelingLucky()"
-                            title="Jump to the top match, or pick a random popular programme when empty"
-                            class="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 py-3 bg-gray-100 dark:bg-gray-700/80 text-gray-700 dark:text-gray-200 border border-gray-200 dark:border-gray-600 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-700 focus:ring-4 focus:ring-gray-200 dark:focus:ring-gray-800 transition font-medium whitespace-nowrap"
+                            onclick="toggleBrowse()"
+                            title="Browse BBC iPlayer &amp; Sounds by category"
+                            class="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-5 py-3 bg-gray-100 dark:bg-gray-700/80 text-gray-700 dark:text-gray-200 border border-gray-200 dark:border-gray-600 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-700 focus:ring-4 focus:ring-gray-200 dark:focus:ring-gray-800 transition font-medium whitespace-nowrap"
                         >
-                            <svg class="w-4 h-4 text-amber-500 dark:text-amber-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z" />
+                            <svg class="w-4 h-4 text-blue-600 dark:text-blue-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z" />
                             </svg>
-                            <span>I'm Feeling Lucky</span>
+                            <span>Browse</span>
                         </button>
                     </div>
                 </div>
                 <p class="text-xs text-gray-500 dark:text-gray-400 mt-2">
-                    Search by name across iPlayer &amp; Sounds, paste any <span class="font-mono">/iplayer/…</span>, <span class="font-mono">/sounds/…</span>, <span class="font-mono">/programmes/…</span> URL or 8-char PID, or click <strong>I'm Feeling Lucky</strong>.
+                    Search by name across iPlayer &amp; Sounds, paste any <span class="font-mono">/iplayer/…</span>, <span class="font-mono">/sounds/…</span>, <span class="font-mono">/programmes/…</span> URL or 8-char PID, or click <strong>Browse</strong> to explore by category.
                 </p>
                 <p id="inputError" class="text-red-500 dark:text-red-400 text-sm mt-2 hidden"></p>
             </div>
@@ -265,6 +272,63 @@
                 </div>
             </div>
 
+            <!-- Inline Browse by Category Section -->
+            <div id="browseSection" class="hidden animate-slide-in border-t border-gray-100 dark:border-gray-700 pt-5">
+                <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <div class="inline-flex rounded-lg bg-gray-100 dark:bg-gray-900 p-1 border border-gray-200 dark:border-gray-700" role="group" aria-label="Browse media type">
+                            <button type="button" data-browse-type="tv" onclick="setBrowseMediaType('tv')" class="browse-type-btn px-3 py-1 text-xs font-semibold rounded-md transition">
+                                TV (iPlayer)
+                            </button>
+                            <button type="button" data-browse-type="radio" onclick="setBrowseMediaType('radio')" class="browse-type-btn px-3 py-1 text-xs font-semibold rounded-md transition">
+                                Radio (Sounds)
+                            </button>
+                        </div>
+                        <span id="browseSummary" class="text-xs text-gray-500 dark:text-gray-400"></span>
+                    </div>
+                    <button
+                        type="button"
+                        onclick="closeBrowse()"
+                        class="text-xs font-medium text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 transition"
+                    >
+                        Close browse
+                    </button>
+                </div>
+
+                <!-- Category pills -->
+                <div id="browseCategoryPills" class="flex flex-wrap gap-1.5 mb-4">
+                    <!-- Category pills injected here -->
+                </div>
+
+                <!-- Inline browse spinner -->
+                <div id="browseLoading" class="hidden flex items-center justify-center py-10">
+                    <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 dark:border-blue-400"></div>
+                    <span id="browseLoadingText" class="ml-3 text-sm text-gray-600 dark:text-gray-300">Loading programmes…</span>
+                </div>
+
+                <!-- Empty state -->
+                <div id="browseEmpty" class="hidden text-center py-10">
+                    <p id="browseEmptyText" class="text-sm text-gray-500 dark:text-gray-400"></p>
+                </div>
+
+                <!-- Browse results grid -->
+                <div id="browseResultsList" class="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-[55vh] overflow-y-auto custom-scrollbar pr-1 pb-2">
+                    <!-- Browse programme cards injected here -->
+                </div>
+
+                <!-- Pagination: Load more -->
+                <div id="browseLoadMoreWrapper" class="hidden mt-4 text-center">
+                    <button
+                        id="browseLoadMoreBtn"
+                        type="button"
+                        onclick="loadMoreBrowseResults()"
+                        class="px-5 py-2 text-sm font-medium bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 border border-gray-200 dark:border-gray-600 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-600 transition disabled:opacity-50"
+                    >
+                        Load more
+                    </button>
+                </div>
+            </div>
+
             <!-- Loading State -->
             <div id="loadingState" class="hidden">
                 <div class="flex items-center justify-center py-8">
@@ -276,10 +340,21 @@
             <!-- Series Section (shown after fetching series) -->
             <div id="seriesSection" class="hidden animate-slide-in">
                 <div>
-                    <!-- Series header row -->
+                    <!-- Show branding banner -->
+                    <div id="seriesBanner" class="bg-gradient-to-r from-gray-50 to-slate-50 dark:from-gray-900/90 dark:to-slate-900/90 border border-gray-200/80 dark:border-gray-700 rounded-xl p-4 sm:p-5 mb-4">
+                        <div class="flex flex-col sm:flex-row gap-4 items-start">
+                            <img id="seriesBannerImage" onclick="openImageLightbox(this.src, seriesTitle, event)" title="Click to enlarge" class="hidden w-32 sm:w-40 h-20 sm:h-24 object-cover rounded-lg flex-shrink-0 shadow-sm bg-gray-100 dark:bg-gray-800 cursor-zoom-in hover:opacity-90 transition-opacity" alt="" />
+                            <div class="flex-1 min-w-0">
+                                <div id="seriesMetaRow" class="hidden flex flex-wrap items-center gap-1.5 mb-1.5"></div>
+                                <h3 id="seriesTitle" class="text-xl sm:text-2xl font-bold text-gray-900 dark:text-gray-100 leading-tight">Select Episodes</h3>
+                                <p id="seriesDescription" class="hidden text-sm text-gray-600 dark:text-gray-300 mt-1.5 leading-relaxed line-clamp-3"></p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Series controls row -->
                     <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
                         <div class="flex flex-wrap items-center gap-3 min-w-0">
-                            <h3 id="seriesTitle" class="text-xl font-semibold text-gray-800 dark:text-gray-100 truncate">Select Episodes</h3>
                             <div id="seasonSelectorWrapper" class="hidden flex items-center gap-2">
                                 <label for="seasonSelect" class="sr-only">Season</label>
                                 <select
@@ -288,6 +363,7 @@
                                     class="px-3 py-1.5 text-sm bg-white dark:bg-gray-900 border border-gray-300 dark:border-gray-600 rounded-lg text-gray-700 dark:text-gray-200 font-medium focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition"
                                 ></select>
                             </div>
+                            <span id="seriesEpisodeCountLabel" class="text-xs font-medium text-gray-500 dark:text-gray-400"></span>
                         </div>
                         <button
                             id="selectAllBtn"
@@ -301,6 +377,18 @@
                     <!-- Episode list -->
                     <div id="episodesList" class="space-y-3 max-h-[60vh] overflow-y-auto custom-scrollbar pr-2 pb-4">
                         <!-- Episodes injected here -->
+                    </div>
+
+                    <!-- Load more episodes (shown for paginated iPlayer brands like EastEnders) -->
+                    <div id="seriesLoadMoreWrapper" class="hidden mt-3 text-center">
+                        <button
+                            id="seriesLoadMoreBtn"
+                            type="button"
+                            onclick="loadMoreSeriesEpisodes()"
+                            class="px-5 py-2 text-sm font-medium bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 border border-gray-200 dark:border-gray-600 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-600 transition disabled:opacity-50"
+                        >
+                            Load more episodes
+                        </button>
                     </div>
 
                     <!-- Action bar -->
@@ -329,13 +417,15 @@
                 <div>
                     <h3 class="text-lg font-semibold text-gray-800 dark:text-gray-100 mb-4">Ready to Download</h3>
                     
-                    <div class="bg-gradient-to-r from-blue-50 to-indigo-50 dark:from-gray-900 dark:to-slate-900 dark:border dark:border-gray-700 rounded-xl p-6 mb-4">
-                        <div class="flex gap-4">
-                            <img id="thumbnail" class="w-32 h-18 object-cover rounded-lg" />
-                            <div class="flex-1">
-                                <h4 id="showName" class="font-bold text-lg text-gray-800 dark:text-gray-100 mb-1"></h4>
-                                <p id="episodeTitle" class="text-gray-600 dark:text-gray-300 mb-2"></p>
-                                <div class="flex gap-4 text-sm text-gray-500 dark:text-gray-400">
+                    <div class="bg-gradient-to-r from-blue-50 to-indigo-50 dark:from-gray-900 dark:to-slate-900 border border-blue-100/80 dark:border-gray-700 rounded-xl p-5 sm:p-6 mb-4">
+                        <div class="flex flex-col sm:flex-row gap-4 items-start">
+                            <img id="thumbnail" onclick="openImageLightbox(this.src, currentStreamData ? currentStreamData.showName : '', event)" title="Click to enlarge" class="w-36 sm:w-44 h-20 sm:h-24 object-cover rounded-lg flex-shrink-0 shadow-sm bg-gray-100 dark:bg-gray-800 cursor-zoom-in hover:opacity-90 transition-opacity" alt="" />
+                            <div class="flex-1 min-w-0">
+                                <div id="streamMetaRow" class="hidden flex flex-wrap items-center gap-1.5 mb-1.5"></div>
+                                <h4 id="showName" class="font-bold text-xl text-gray-900 dark:text-gray-100 leading-tight"></h4>
+                                <p id="episodeTitle" class="hidden text-sm font-medium text-blue-600 dark:text-blue-400 mt-0.5"></p>
+                                <p id="streamSynopsis" class="hidden text-sm text-gray-600 dark:text-gray-300 mt-1.5 leading-relaxed"></p>
+                                <div class="flex flex-wrap items-center gap-2 text-xs sm:text-sm text-gray-500 dark:text-gray-400 mt-2.5">
                                     <span id="quality" class="font-medium"></span>
                                     <span>•</span>
                                     <span id="format"></span>
@@ -497,6 +587,24 @@
         </div>
     </div>
 
+    <!-- Image Lightbox Modal -->
+    <div id="imageLightbox" onclick="if (event.target === this) closeImageLightbox()" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+        <div class="relative max-w-[92vw] max-h-[90vh] flex flex-col items-center">
+            <button
+                type="button"
+                onclick="closeImageLightbox()"
+                aria-label="Close image preview"
+                class="absolute -top-3 -right-3 z-10 w-9 h-9 rounded-full bg-gray-900/90 text-white border border-white/20 hover:bg-gray-800 flex items-center justify-center shadow-lg transition"
+            >
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+            </button>
+            <img id="imageLightboxImg" class="max-w-[90vw] max-h-[80vh] rounded-xl shadow-2xl object-contain bg-gray-900" alt="" />
+            <p id="imageLightboxCaption" class="hidden mt-3 text-sm font-medium text-white/90 text-center max-w-2xl"></p>
+        </div>
+    </div>
+
     <!-- Confirmation Modal (shared) -->
     <div id="confirmModal" class="modal-hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 dark:bg-black/70">
         <div id="confirmModalBox" class="bg-white dark:bg-gray-800 dark:border dark:border-gray-700 rounded-2xl shadow-2xl w-full max-w-md p-6">
@@ -554,11 +662,18 @@
         let currentMediaType = 'video';
 
         // Series / queue state
-        let seriesEpisodes    = [];       // full episode list from server [{id, title, subtitle, synopsis, image_url}]
+        let seriesEpisodes    = [];       // full episode list from server [{id, title, subtitle, synopsis, image_url, release_date, duration}]
         let seriesTitle       = '';       // show/series title if available
+        let seriesDescription = '';       // overall show/brand synopsis
+        let seriesImage       = '';       // show/brand hero artwork
+        let seriesChannel     = '';       // network/channel (e.g. BBC One, Radio 4)
+        let seriesGenre       = '';       // genre/category if available
         let seriesBaseURL     = '';       // canonical /iplayer/episodes/<pid> URL for season switching
         let seriesSlices      = [];       // available seasons [{id, title}]
         let currentSliceID    = '';       // active season slice id
+        let seriesTotalEpisodes = 0;      // total episodes in current slice (when paginated)
+        let seriesCurrentPage = 1;        // current loaded page in iPlayer brand pagination
+        let seriesHasMore     = false;    // true when more pages of episodes exist
         let selectedEpisodes  = {};       // pid -> episode metadata (checked episodes)
         let resolvedStreams    = {};       // pid -> resolved stream data OR {error: "msg"}
         let episodeQueue      = [];       // [{pid, showName, episodeTitle, ...stream data}] — built after preflight
@@ -567,13 +682,23 @@
         let isQueueMode       = false;    // false = single direct-PID download
         let cancelEntireQueue = false;    // true when user chooses "Cancel all" during a queue
 
-        // Search state
+        // Search & Browse state
         const PID_REGEX       = /^[b-df-hj-np-tv-z0-9]{8,}$/;
         let searchFilter      = 'all';    // 'all' | 'tv' | 'radio'
         let lastSearchQuery   = '';
         let lastSearchResults = [];
-        let returnToSearch    = false;    // true when user navigated to details from search results
+        let returnToView      = null;     // null | 'search' | 'browse'
         let activeSearchSeq   = 0;        // guards against out-of-order search responses
+
+        let browseMediaType   = 'tv';     // 'tv' | 'radio'
+        let browseCategories  = { tv: null, radio: null };
+        let browseCategoryID  = '';
+        let browseCategoryTitle = '';
+        let browsePage        = 1;
+        let browseHasMore     = false;
+        let browseResults     = [];
+        let browseTotal       = 0;
+        let activeBrowseSeq   = 0;
 
         function isDirectPIDOrURL(value) {
             const trimmed = String(value || '').trim();
@@ -599,8 +724,37 @@
             });
         }
 
+        function syncBrowseTypeUI() {
+            document.querySelectorAll('.browse-type-btn').forEach(btn => {
+                const active = btn.getAttribute('data-browse-type') === browseMediaType;
+                if (active) {
+                    btn.className = 'browse-type-btn px-3 py-1 text-xs font-semibold rounded-md transition bg-white dark:bg-gray-700 text-blue-600 dark:text-blue-300 shadow-sm';
+                } else {
+                    btn.className = 'browse-type-btn px-3 py-1 text-xs font-semibold rounded-md transition text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200';
+                }
+            });
+        }
+
+        function syncBrowseButtonUI() {
+            const btn = document.getElementById('browseBtn');
+            const browseSection = document.getElementById('browseSection');
+            if (!btn || !browseSection) return;
+            const isOpen = !browseSection.classList.contains('hidden');
+            btn.setAttribute('aria-pressed', String(isOpen));
+            if (isOpen) {
+                btn.className = 'flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-5 py-3 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-300 dark:border-blue-700 rounded-lg hover:bg-blue-100 dark:hover:bg-blue-950/80 focus:ring-4 focus:ring-blue-200 dark:focus:ring-blue-900 transition font-medium whitespace-nowrap';
+            } else {
+                btn.className = 'flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-5 py-3 bg-gray-100 dark:bg-gray-700/80 text-gray-700 dark:text-gray-200 border border-gray-200 dark:border-gray-600 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-700 focus:ring-4 focus:ring-gray-200 dark:focus:ring-gray-800 transition font-medium whitespace-nowrap';
+            }
+        }
+
         function updateBackButtons() {
-            const label = (returnToSearch && lastSearchResults.length > 0) ? 'Back to results' : 'Back';
+            let label = 'Back';
+            if (returnToView === 'search' && lastSearchResults.length > 0) {
+                label = 'Back to results';
+            } else if (returnToView === 'browse' && browseResults.length > 0) {
+                label = 'Back to browse';
+            }
             const seriesBack = document.getElementById('seriesBackBtn');
             const streamBack = document.getElementById('streamBackBtn');
             if (seriesBack) seriesBack.textContent = label;
@@ -648,47 +802,318 @@
                 return;
             }
             if (isDirectPIDOrURL(raw)) {
-                returnToSearch = false;
-                processInput(raw, false);
+                returnToView = null;
+                processInput(raw, null);
             } else {
                 runSearch(raw, searchFilter);
             }
         }
 
-        async function feelingLucky() {
-            const raw = document.getElementById('input').value.trim();
-            if (isDirectPIDOrURL(raw)) {
-                returnToSearch = false;
-                processInput(raw, false);
+        // ---------------------------------------------------------------------------
+        // Shared programme card renderer (used by both Search and Browse)
+        // ---------------------------------------------------------------------------
+        function createProgrammeCard(item, onClick) {
+            const card = document.createElement('button');
+            card.type = 'button';
+            card.className = 'search-card text-left w-full bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 rounded-xl p-3.5 flex gap-3.5 items-start';
+            card.onclick = () => onClick(item);
+
+            const isRadio = item.media_type === 'radio';
+            const mediaBadge = isRadio
+                ? `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-300">Sounds</span>`
+                : `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-pink-100 dark:bg-pink-900/40 text-pink-800 dark:text-pink-300">iPlayer</span>`;
+            const editorialBadge = item.badge
+                ? `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-300">${escapeHtml(item.badge)}</span>`
+                : '';
+
+            const metaParts = [];
+            if (item.channel) metaParts.push(item.channel);
+            if (item.kind === 'show' && item.episode_count > 1) {
+                metaParts.push(`${item.episode_count} episodes`);
+            } else if (item.kind === 'show') {
+                metaParts.push('Show');
+            } else {
+                metaParts.push('Episode');
+            }
+
+            const thumbHtml = item.image_url
+                ? `<img src="${escapeHtml(item.image_url)}" alt="" loading="lazy" title="Click to enlarge" class="programme-thumb w-24 sm:w-28 h-16 object-cover rounded-lg flex-shrink-0 bg-gray-100 dark:bg-gray-800 cursor-zoom-in hover:opacity-90 transition-opacity" />`
+                : `<div class="w-24 sm:w-28 h-16 rounded-lg flex-shrink-0 bg-gray-100 dark:bg-gray-800 flex items-center justify-center text-xs text-gray-400">${isRadio ? 'Audio' : 'TV'}</div>`;
+
+            const subtitleHtml = (item.subtitle && item.subtitle.toLowerCase() !== (item.title || '').toLowerCase())
+                ? `<p class="text-xs font-medium text-blue-600 dark:text-blue-400 truncate mt-0.5">${escapeHtml(item.subtitle)}</p>`
+                : '';
+
+            const synopsisHtml = item.synopsis
+                ? `<p class="text-xs text-gray-500 dark:text-gray-400 line-clamp-2 mt-1">${escapeHtml(item.synopsis)}</p>`
+                : '';
+
+            card.innerHTML = `
+                ${thumbHtml}
+                <div class="flex-1 min-w-0">
+                    <div class="flex items-center gap-1.5 flex-wrap mb-1">
+                        ${mediaBadge}
+                        ${editorialBadge}
+                        <span class="text-[11px] text-gray-500 dark:text-gray-400 truncate">${escapeHtml(metaParts.join(' · '))}</span>
+                    </div>
+                    <h4 class="font-semibold text-sm text-gray-800 dark:text-gray-100 truncate">${escapeHtml(item.title || item.pid)}</h4>
+                    ${subtitleHtml}
+                    ${synopsisHtml}
+                </div>
+            `;
+
+            const thumbEl = card.querySelector('.programme-thumb');
+            if (thumbEl) {
+                thumbEl.addEventListener('click', (e) => {
+                    openImageLightbox(item.image_url, item.title || '', e);
+                });
+            }
+
+            return card;
+        }
+
+        // ---------------------------------------------------------------------------
+        // Browse by Category (TV iPlayer & Radio BBC Sounds, live TV omitted)
+        // ---------------------------------------------------------------------------
+        function toggleBrowse() {
+            const browseSection = document.getElementById('browseSection');
+            if (!browseSection.classList.contains('hidden')) {
+                closeBrowse();
+                return;
+            }
+            openBrowse();
+        }
+
+        async function openBrowse(preferredType = null) {
+            hideError();
+            hideAllSections();
+            document.getElementById('inputSection').classList.remove('hidden');
+            document.getElementById('browseSection').classList.remove('hidden');
+
+            if (preferredType === 'tv' || preferredType === 'radio') {
+                browseMediaType = preferredType;
+            }
+            syncBrowseTypeUI();
+            syncBrowseButtonUI();
+
+            await loadBrowseCategories(browseMediaType);
+        }
+
+        function closeBrowse() {
+            activeBrowseSeq++;
+            document.getElementById('browseSection').classList.add('hidden');
+            syncBrowseButtonUI();
+        }
+
+        async function setBrowseMediaType(type) {
+            if (browseMediaType === type && browseCategories[type]) {
+                return;
+            }
+            browseMediaType = type;
+            browseCategoryID = '';
+            browseCategoryTitle = '';
+            syncBrowseTypeUI();
+            await loadBrowseCategories(type);
+        }
+
+        async function loadBrowseCategories(type) {
+            const pillsEl   = document.getElementById('browseCategoryPills');
+            const loadingEl = document.getElementById('browseLoading');
+            const loadText  = document.getElementById('browseLoadingText');
+            const emptyEl   = document.getElementById('browseEmpty');
+            const listEl    = document.getElementById('browseResultsList');
+            const moreWrap  = document.getElementById('browseLoadMoreWrapper');
+            const summaryEl = document.getElementById('browseSummary');
+
+            if (Array.isArray(browseCategories[type]) && browseCategories[type].length > 0) {
+                renderBrowseCategoryPills();
+                const validCurrent = browseCategories[type].find(c => c.id === browseCategoryID);
+                const targetCat = validCurrent || browseCategories[type][0];
+                if (browseCategoryID === targetCat.id && browseResults.length > 0) {
+                    renderBrowseResults();
+                } else {
+                    await selectBrowseCategory(targetCat.id, targetCat.title);
+                }
                 return;
             }
 
-            hideError();
-            returnToSearch = false;
-            showLoading(raw ? `Finding top match for "${raw}"…` : 'Picking a popular programme…');
+            const seq = ++activeBrowseSeq;
+            pillsEl.innerHTML = '';
+            listEl.innerHTML = '';
+            summaryEl.textContent = '';
+            emptyEl.classList.add('hidden');
+            moreWrap.classList.add('hidden');
+            loadText.textContent = `Loading ${type === 'radio' ? 'BBC Sounds' : 'iPlayer'} categories…`;
+            loadingEl.classList.remove('hidden');
 
             try {
-                const params = new URLSearchParams();
-                if (raw) {
-                    params.set('q', raw);
-                    params.set('type', searchFilter);
-                }
-                const response = await fetch(`/lucky?${params.toString()}`);
+                const response = await fetch(`/browse?type=${encodeURIComponent(type)}`);
                 const data = await response.json();
+                if (seq !== activeBrowseSeq) return;
 
-                if (!response.ok || data.error || !data.result || !data.result.pid) {
-                    showError(data.error || 'Could not find a programme to open');
-                    hideLoading();
+                if (!response.ok || data.error) {
+                    loadingEl.classList.add('hidden');
+                    showError(data.error || 'Failed to load categories');
+                    syncBrowseButtonUI();
                     return;
                 }
 
-                const picked = data.result;
-                const label = picked.title ? `Loading "${picked.title}"…` : 'Loading programme…';
-                await processInput(picked.pid, false, label);
+                const cats = Array.isArray(data.categories) ? data.categories : [];
+                browseCategories[type] = cats;
+                renderBrowseCategoryPills();
+
+                if (cats.length === 0) {
+                    loadingEl.classList.add('hidden');
+                    document.getElementById('browseEmptyText').textContent = 'No categories available right now.';
+                    emptyEl.classList.remove('hidden');
+                    return;
+                }
+
+                await selectBrowseCategory(cats[0].id, cats[0].title);
             } catch (error) {
-                showError(`Error: ${error.message}`);
-                hideLoading();
+                if (seq !== activeBrowseSeq) return;
+                loadingEl.classList.add('hidden');
+                showError(`Browse error: ${error.message}`);
+                syncBrowseButtonUI();
             }
+        }
+
+        function renderBrowseCategoryPills() {
+            const pillsEl = document.getElementById('browseCategoryPills');
+            const cats = browseCategories[browseMediaType] || [];
+            pillsEl.innerHTML = '';
+
+            cats.forEach(cat => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                const active = cat.id === browseCategoryID;
+                btn.className = active
+                    ? 'px-3 py-1 text-xs font-semibold rounded-full bg-blue-600 text-white shadow-sm transition'
+                    : 'px-3 py-1 text-xs font-medium rounded-full bg-gray-100 dark:bg-gray-900 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700 hover:border-blue-400 dark:hover:border-blue-500 hover:text-blue-600 dark:hover:text-blue-300 transition';
+                btn.textContent = cat.title;
+                btn.onclick = () => selectBrowseCategory(cat.id, cat.title);
+                pillsEl.appendChild(btn);
+            });
+        }
+
+        async function selectBrowseCategory(categoryID, categoryTitle, page = 1, append = false) {
+            browseCategoryID    = categoryID;
+            browseCategoryTitle = categoryTitle || categoryID;
+            browsePage          = page;
+            renderBrowseCategoryPills();
+
+            const loadingEl = document.getElementById('browseLoading');
+            const loadText  = document.getElementById('browseLoadingText');
+            const emptyEl   = document.getElementById('browseEmpty');
+            const listEl    = document.getElementById('browseResultsList');
+            const moreWrap  = document.getElementById('browseLoadMoreWrapper');
+            const moreBtn   = document.getElementById('browseLoadMoreBtn');
+            const summaryEl = document.getElementById('browseSummary');
+
+            const seq = ++activeBrowseSeq;
+
+            if (append) {
+                moreBtn.disabled = true;
+                moreBtn.textContent = 'Loading…';
+            } else {
+                browseResults = [];
+                browseHasMore = false;
+                browseTotal   = 0;
+                listEl.innerHTML = '';
+                summaryEl.textContent = '';
+                emptyEl.classList.add('hidden');
+                moreWrap.classList.add('hidden');
+                loadText.textContent = `Loading ${browseCategoryTitle}…`;
+                loadingEl.classList.remove('hidden');
+            }
+
+            try {
+                const params = new URLSearchParams({
+                    type: browseMediaType,
+                    category: categoryID,
+                    page: String(page),
+                });
+                const response = await fetch(`/browse?${params.toString()}`);
+                const data = await response.json();
+                if (seq !== activeBrowseSeq) return;
+
+                loadingEl.classList.add('hidden');
+                moreBtn.disabled = false;
+                moreBtn.textContent = 'Load more';
+
+                if (!response.ok || data.error) {
+                    if (!append) {
+                        document.getElementById('browseEmptyText').textContent = data.error || 'Failed to load programmes.';
+                        emptyEl.classList.remove('hidden');
+                    }
+                    return;
+                }
+
+                const newItems = Array.isArray(data.results) ? data.results : [];
+                if (append) {
+                    const existing = new Set(browseResults.map(r => r.pid));
+                    newItems.forEach(item => {
+                        if (!existing.has(item.pid)) {
+                            existing.add(item.pid);
+                            browseResults.push(item);
+                        }
+                    });
+                } else {
+                    browseResults = newItems;
+                }
+                browseHasMore = !!data.has_more;
+                browseTotal   = data.total || browseResults.length;
+
+                renderBrowseResults();
+            } catch (error) {
+                if (seq !== activeBrowseSeq) return;
+                loadingEl.classList.add('hidden');
+                moreBtn.disabled = false;
+                moreBtn.textContent = 'Load more';
+                if (!append) {
+                    document.getElementById('browseEmptyText').textContent = `Failed to load programmes: ${error.message}`;
+                    emptyEl.classList.remove('hidden');
+                }
+            }
+        }
+
+        function renderBrowseResults() {
+            const listEl    = document.getElementById('browseResultsList');
+            const emptyEl   = document.getElementById('browseEmpty');
+            const emptyText = document.getElementById('browseEmptyText');
+            const moreWrap  = document.getElementById('browseLoadMoreWrapper');
+            const summaryEl = document.getElementById('browseSummary');
+
+            listEl.innerHTML = '';
+
+            if (browseResults.length === 0) {
+                summaryEl.textContent = browseCategoryTitle;
+                emptyText.textContent = `No on-demand programmes found in ${browseCategoryTitle}.`;
+                emptyEl.classList.remove('hidden');
+                moreWrap.classList.add('hidden');
+                return;
+            }
+
+            emptyEl.classList.add('hidden');
+            const totalSuffix = browseTotal > browseResults.length ? ` of ${browseTotal.toLocaleString()}` : '';
+            summaryEl.textContent = `${browseCategoryTitle} · showing ${browseResults.length}${totalSuffix}`;
+
+            browseResults.forEach(item => {
+                listEl.appendChild(createProgrammeCard(item, selectBrowseResult));
+            });
+
+            moreWrap.classList.toggle('hidden', !browseHasMore);
+        }
+
+        function loadMoreBrowseResults() {
+            if (!browseCategoryID || !browseHasMore) return;
+            selectBrowseCategory(browseCategoryID, browseCategoryTitle, browsePage + 1, true);
+        }
+
+        function selectBrowseResult(item) {
+            if (!item || !item.pid) return;
+            const label = item.title ? `Loading "${item.title}"…` : 'Processing…';
+            processInput(item.pid, 'browse', label, item);
         }
 
         // ---------------------------------------------------------------------------
@@ -700,6 +1125,7 @@
 
             hideError();
             hideAllSections();
+            syncBrowseButtonUI();
             document.getElementById('inputSection').classList.remove('hidden');
 
             const searchSection = document.getElementById('searchSection');
@@ -780,67 +1206,21 @@
             summaryEl.textContent = `${count} ${count === 1 ? 'result' : 'results'} for "${lastSearchQuery}"`;
 
             lastSearchResults.forEach(item => {
-                const card = document.createElement('button');
-                card.type = 'button';
-                card.className = 'search-card text-left w-full bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 rounded-xl p-3.5 flex gap-3.5 items-start';
-                card.onclick = () => selectSearchResult(item);
-
-                const isRadio = item.media_type === 'radio';
-                const mediaBadge = isRadio
-                    ? `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-300">Sounds</span>`
-                    : `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-pink-100 dark:bg-pink-900/40 text-pink-800 dark:text-pink-300">iPlayer</span>`;
-
-                const metaParts = [];
-                if (item.channel) metaParts.push(item.channel);
-                if (item.kind === 'show' && item.episode_count > 1) {
-                    metaParts.push(`${item.episode_count} episodes`);
-                } else if (item.kind === 'show') {
-                    metaParts.push('Show');
-                } else {
-                    metaParts.push('Episode');
-                }
-
-                const thumbHtml = item.image_url
-                    ? `<img src="${escapeHtml(item.image_url)}" alt="" loading="lazy" class="w-24 sm:w-28 h-16 object-cover rounded-lg flex-shrink-0 bg-gray-100 dark:bg-gray-800" />`
-                    : `<div class="w-24 sm:w-28 h-16 rounded-lg flex-shrink-0 bg-gray-100 dark:bg-gray-800 flex items-center justify-center text-xs text-gray-400">${isRadio ? 'Audio' : 'TV'}</div>`;
-
-                const subtitleHtml = (item.subtitle && item.subtitle.toLowerCase() !== (item.title || '').toLowerCase())
-                    ? `<p class="text-xs font-medium text-blue-600 dark:text-blue-400 truncate mt-0.5">${escapeHtml(item.subtitle)}</p>`
-                    : '';
-
-                const synopsisHtml = item.synopsis
-                    ? `<p class="text-xs text-gray-500 dark:text-gray-400 line-clamp-2 mt-1">${escapeHtml(item.synopsis)}</p>`
-                    : '';
-
-                card.innerHTML = `
-                    ${thumbHtml}
-                    <div class="flex-1 min-w-0">
-                        <div class="flex items-center gap-1.5 flex-wrap mb-1">
-                            ${mediaBadge}
-                            <span class="text-[11px] text-gray-500 dark:text-gray-400 truncate">${escapeHtml(metaParts.join(' · '))}</span>
-                        </div>
-                        <h4 class="font-semibold text-sm text-gray-800 dark:text-gray-100 truncate">${escapeHtml(item.title || item.pid)}</h4>
-                        ${subtitleHtml}
-                        ${synopsisHtml}
-                    </div>
-                `;
-
-                listEl.appendChild(card);
+                listEl.appendChild(createProgrammeCard(item, selectSearchResult));
             });
         }
 
         function selectSearchResult(item) {
             if (!item || !item.pid) return;
-            returnToSearch = true;
             const label = item.title ? `Loading "${item.title}"…` : 'Processing…';
-            processInput(item.pid, true, label);
+            processInput(item.pid, 'search', label, item);
         }
 
         function clearSearchResults() {
             activeSearchSeq++;
             lastSearchQuery   = '';
             lastSearchResults = [];
-            returnToSearch    = false;
+            if (returnToView === 'search') returnToView = null;
             document.getElementById('searchSection').classList.add('hidden');
             document.getElementById('searchResultsList').innerHTML = '';
             document.getElementById('input').value = '';
@@ -850,12 +1230,23 @@
         }
 
         function handleBackFromDetails() {
-            if (returnToSearch && lastSearchResults.length > 0) {
+            if (returnToView === 'search' && lastSearchResults.length > 0) {
                 hideAllSections();
                 hideError();
                 document.getElementById('inputSection').classList.remove('hidden');
                 document.getElementById('searchSection').classList.remove('hidden');
                 syncSearchFilterUI();
+                syncBrowseButtonUI();
+                updateSubmitButtonLabel();
+                return;
+            }
+            if (returnToView === 'browse' && browseResults.length > 0) {
+                hideAllSections();
+                hideError();
+                document.getElementById('inputSection').classList.remove('hidden');
+                document.getElementById('browseSection').classList.remove('hidden');
+                syncBrowseTypeUI();
+                syncBrowseButtonUI();
                 updateSubmitButtonLabel();
                 return;
             }
@@ -865,14 +1256,14 @@
         // ---------------------------------------------------------------------------
         // Process a raw PID or URL (single episode or series)
         // ---------------------------------------------------------------------------
-        async function processInput(explicitInput = null, fromSearch = false, loadingMsg = 'Processing...') {
+        async function processInput(explicitInput = null, fromView = null, loadingMsg = 'Processing...', previewItem = null) {
             const input = (explicitInput !== null ? String(explicitInput) : document.getElementById('input').value).trim();
             if (!input) {
                 showError('Please enter a search term, BBC URL, or PID');
                 return;
             }
 
-            returnToSearch = !!fromSearch;
+            returnToView = fromView || null;
             hideError();
             showLoading(loadingMsg);
 
@@ -890,11 +1281,18 @@
                 }
 
                 if (data.is_series) {
-                    seriesTitle    = data.series_title     || '';
-                    seriesBaseURL  = data.series_base_url  || '';
-                    seriesSlices   = data.series_slices    || [];
-                    currentSliceID = data.current_slice_id || '';
-                    seriesEpisodes = data.series_episodes  || [];
+                    seriesTitle         = data.series_title          || '';
+                    seriesDescription   = data.series_description    || '';
+                    seriesImage         = data.series_image          || '';
+                    seriesChannel       = data.series_channel        || '';
+                    seriesGenre         = data.series_genre          || '';
+                    seriesBaseURL       = data.series_base_url       || '';
+                    seriesSlices        = data.series_slices         || [];
+                    currentSliceID      = data.current_slice_id      || '';
+                    seriesTotalEpisodes = data.series_total_episodes || 0;
+                    seriesCurrentPage   = data.series_current_page   || 1;
+                    seriesHasMore       = !!data.series_has_more;
+                    seriesEpisodes      = data.series_episodes       || [];
                     updateBackButtons();
                     renderSeries(seriesEpisodes);
                     return;
@@ -903,6 +1301,14 @@
                 // Single episode — show confirmation card
                 isQueueMode = false;
                 currentPID = data.pid;
+                const fallbackTitle    = previewItem?.title    || '';
+                const fallbackSubtitle = previewItem?.subtitle || '';
+                const showName = data.show_name || fallbackTitle;
+                let episodeTitle = data.episode_title || '';
+                if (!episodeTitle || episodeTitle.toLowerCase() === showName.toLowerCase()) {
+                    episodeTitle = fallbackSubtitle;
+                }
+
                 currentStreamData = {
                     pid:          data.pid,
                     url:          data.url          || '',
@@ -911,9 +1317,13 @@
                     format:       data.format       || '',
                     bitrate:      data.bitrate      || 0,
                     mediaType:    data.media_type   || 'video',
-                    showName:     data.show_name    || '',
-                    episodeTitle: data.episode_title || '',
-                    thumbnail:    data.thumbnail    || ''
+                    showName:     showName,
+                    episodeTitle: episodeTitle,
+                    synopsis:     data.synopsis     || previewItem?.synopsis || '',
+                    channel:      data.channel      || previewItem?.channel  || '',
+                    genre:        data.genre        || previewItem?.category || '',
+                    releaseDate:  data.release_date || '',
+                    thumbnail:    data.thumbnail    || previewItem?.image_url || ''
                 };
 
                 updateBackButtons();
@@ -929,8 +1339,58 @@
         // Render the series episode list with checkboxes & optional Season Explorer
         // ---------------------------------------------------------------------------
         function renderSeasonSelector() {
-            const titleEl = document.getElementById('seriesTitle');
+            const titleEl   = document.getElementById('seriesTitle');
+            const descEl    = document.getElementById('seriesDescription');
+            const imgEl     = document.getElementById('seriesBannerImage');
+            const metaRowEl = document.getElementById('seriesMetaRow');
+            const countEl   = document.getElementById('seriesEpisodeCountLabel');
+
             titleEl.textContent = seriesTitle || 'Select Episodes';
+
+            if (seriesDescription) {
+                descEl.textContent = seriesDescription;
+                descEl.classList.remove('hidden');
+            } else {
+                descEl.textContent = '';
+                descEl.classList.add('hidden');
+            }
+
+            if (seriesImage) {
+                imgEl.src = seriesImage;
+                imgEl.classList.remove('hidden');
+            } else {
+                imgEl.removeAttribute('src');
+                imgEl.classList.add('hidden');
+            }
+
+            const badges = [];
+            if (seriesChannel) {
+                badges.push(`<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-100 dark:bg-blue-900/50 text-blue-800 dark:text-blue-300">${escapeHtml(seriesChannel)}</span>`);
+            }
+            if (seriesGenre && seriesGenre.toLowerCase() !== (seriesChannel || '').toLowerCase()) {
+                badges.push(`<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-200/80 dark:bg-gray-800 text-gray-700 dark:text-gray-300">${escapeHtml(seriesGenre)}</span>`);
+            }
+            if (badges.length > 0) {
+                metaRowEl.innerHTML = badges.join('');
+                metaRowEl.classList.remove('hidden');
+            } else {
+                metaRowEl.innerHTML = '';
+                metaRowEl.classList.add('hidden');
+            }
+
+            if (countEl) {
+                const n = seriesEpisodes.length;
+                if (seriesTotalEpisodes > n) {
+                    countEl.textContent = `Showing ${n.toLocaleString()} of ${seriesTotalEpisodes.toLocaleString()} episodes`;
+                } else {
+                    countEl.textContent = n > 0 ? `${n} ${n === 1 ? 'episode' : 'episodes'} available` : '';
+                }
+            }
+
+            const loadMoreWrap = document.getElementById('seriesLoadMoreWrapper');
+            if (loadMoreWrap) {
+                loadMoreWrap.classList.toggle('hidden', !(seriesHasMore && seriesBaseURL));
+            }
 
             const wrapper = document.getElementById('seasonSelectorWrapper');
             const select  = document.getElementById('seasonSelect');
@@ -989,13 +1449,20 @@
                 }
 
                 if (data.is_series) {
-                    seriesTitle    = data.series_title     || seriesTitle;
-                    seriesBaseURL  = data.series_base_url  || seriesBaseURL;
+                    seriesTitle         = data.series_title          || seriesTitle;
+                    seriesDescription   = data.series_description    || seriesDescription;
+                    seriesImage         = data.series_image          || seriesImage;
+                    seriesChannel       = data.series_channel        || seriesChannel;
+                    seriesGenre         = data.series_genre          || seriesGenre;
+                    seriesBaseURL       = data.series_base_url       || seriesBaseURL;
                     if (Array.isArray(data.series_slices) && data.series_slices.length > 0) {
                         seriesSlices = data.series_slices;
                     }
-                    currentSliceID = data.current_slice_id || sliceId;
-                    seriesEpisodes = data.series_episodes  || [];
+                    currentSliceID      = data.current_slice_id      || sliceId;
+                    seriesTotalEpisodes = data.series_total_episodes || 0;
+                    seriesCurrentPage   = data.series_current_page   || 1;
+                    seriesHasMore       = !!data.series_has_more;
+                    seriesEpisodes      = data.series_episodes       || [];
                     renderSeries(seriesEpisodes);
                 }
             } catch (err) {
@@ -1007,6 +1474,67 @@
                 select.disabled       = false;
                 selectAllBtn.disabled = false;
             }
+        }
+
+        function createEpisodeCardElement(ep) {
+            const div = document.createElement('div');
+            div.id        = `card-${ep.id}`;
+            div.className = 'episode-card bg-white dark:bg-gray-900/60 border-2 border-gray-200 dark:border-gray-700 rounded-xl p-4 flex flex-col sm:flex-row gap-4';
+            div.setAttribute('data-pid', ep.id);
+            div.onclick = () => toggleEpisode(ep.id);
+
+            const imgUrl = ep.image_url || '';
+            const subtitleClean = (ep.subtitle || '').trim();
+            const showSubtitle = subtitleClean &&
+                subtitleClean.toLowerCase() !== (seriesTitle || '').trim().toLowerCase() &&
+                subtitleClean.toLowerCase() !== (ep.title || '').trim().toLowerCase();
+
+            const metaPieces = [];
+            if (showSubtitle) {
+                metaPieces.push(`<span class="font-medium text-blue-600 dark:text-blue-400 truncate">${escapeHtml(subtitleClean)}</span>`);
+            }
+            if (ep.release_date) {
+                metaPieces.push(`<span class="inline-flex items-center gap-1 text-gray-500 dark:text-gray-400 whitespace-nowrap"><svg class="w-3.5 h-3.5 flex-shrink-0 opacity-75" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>${escapeHtml(ep.release_date)}</span>`);
+            }
+            if (ep.duration) {
+                metaPieces.push(`<span class="text-gray-500 dark:text-gray-400 whitespace-nowrap">${escapeHtml(ep.duration)}</span>`);
+            }
+            if (ep.quality) {
+                metaPieces.push(`<span class="inline-flex items-center px-1.5 rounded border border-gray-300 dark:border-gray-600 text-[10px] font-semibold tracking-wide text-gray-500 dark:text-gray-400 leading-4">${escapeHtml(ep.quality)}</span>`);
+            }
+            const metaRowHtml = metaPieces.length > 0
+                ? `<div class="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs sm:text-sm mb-1">${metaPieces.join('<span class="text-gray-300 dark:text-gray-600">·</span>')}</div>`
+                : '';
+
+            div.innerHTML = `
+                <div class="flex items-start gap-3 flex-1 min-w-0">
+                    <!-- Checkbox -->
+                    <div class="flex-shrink-0 mt-1">
+                        <div id="check-${ep.id}" class="w-5 h-5 rounded border-2 border-gray-300 dark:border-gray-500 flex items-center justify-center transition-colors">
+                        </div>
+                    </div>
+                    <!-- Thumbnail -->
+                    ${imgUrl ? `<img src="${escapeHtml(imgUrl)}" title="Click to enlarge" class="episode-thumb w-28 h-16 object-cover rounded-lg flex-shrink-0 hidden sm:block cursor-zoom-in hover:opacity-90 transition-opacity" alt="" />` : ''}
+                    <!-- Text -->
+                    <div class="flex-1 min-w-0">
+                        <h4 class="font-bold text-gray-800 dark:text-gray-100 truncate">${escapeHtml(ep.title || 'Unknown Title')}</h4>
+                        ${metaRowHtml}
+                        <p class="text-sm text-gray-500 dark:text-gray-400 line-clamp-2">${escapeHtml(ep.synopsis || '')}</p>
+                    </div>
+                </div>
+                <!-- Status badge (shown during/after preflight) -->
+                <div id="badge-${ep.id}" class="flex items-center justify-end sm:justify-center flex-shrink-0"></div>
+            `;
+
+            const epThumb = div.querySelector('.episode-thumb');
+            if (epThumb) {
+                const caption = [ep.title, ep.subtitle].filter(Boolean).join(' — ');
+                epThumb.addEventListener('click', (e) => {
+                    openImageLightbox(imgUrl, caption, e);
+                });
+            }
+
+            return div;
         }
 
         function renderSeries(episodes) {
@@ -1026,38 +1554,61 @@
             list.innerHTML = '';
 
             episodes.forEach(ep => {
-                const div = document.createElement('div');
-                div.id        = `card-${ep.id}`;
-                div.className = 'episode-card bg-white dark:bg-gray-900/60 border-2 border-gray-200 dark:border-gray-700 rounded-xl p-4 flex flex-col sm:flex-row gap-4';
-                div.setAttribute('data-pid', ep.id);
-                div.onclick = () => toggleEpisode(ep.id);
-
-                const imgUrl = ep.image_url || '';
-
-                div.innerHTML = `
-                    <div class="flex items-start gap-3 flex-1 min-w-0">
-                        <!-- Checkbox -->
-                        <div class="flex-shrink-0 mt-1">
-                            <div id="check-${ep.id}" class="w-5 h-5 rounded border-2 border-gray-300 dark:border-gray-500 flex items-center justify-center transition-colors">
-                            </div>
-                        </div>
-                        <!-- Thumbnail -->
-                        ${imgUrl ? `<img src="${escapeHtml(imgUrl)}" class="w-28 h-16 object-cover rounded-lg flex-shrink-0 hidden sm:block" alt="" />` : ''}
-                        <!-- Text -->
-                        <div class="flex-1 min-w-0">
-                            <h4 class="font-bold text-gray-800 dark:text-gray-100 truncate">${escapeHtml(ep.title || 'Unknown Title')}</h4>
-                            <p class="text-sm font-medium text-blue-600 dark:text-blue-400 truncate mb-1">${escapeHtml(ep.subtitle || '')}</p>
-                            <p class="text-sm text-gray-500 dark:text-gray-400 line-clamp-2">${escapeHtml(ep.synopsis || '')}</p>
-                        </div>
-                    </div>
-                    <!-- Status badge (shown during/after preflight) -->
-                    <div id="badge-${ep.id}" class="flex items-center justify-end sm:justify-center flex-shrink-0"></div>
-                `;
-                list.appendChild(div);
+                list.appendChild(createEpisodeCardElement(ep));
             });
 
             updateSelectionCount();
             updateSelectAllButton();
+        }
+
+        async function loadMoreSeriesEpisodes() {
+            if (!seriesBaseURL || !seriesHasMore) return;
+
+            const btn = document.getElementById('seriesLoadMoreBtn');
+            const nextPage = seriesCurrentPage + 1;
+            btn.disabled = true;
+            btn.textContent = 'Loading more episodes…';
+
+            try {
+                const params = new URLSearchParams();
+                if (currentSliceID) params.set('seriesId', currentSliceID);
+                params.set('page', String(nextPage));
+
+                const formData = new FormData();
+                formData.append('input', `${seriesBaseURL}?${params.toString()}`);
+
+                const response = await fetch('/process', { method: 'POST', body: formData });
+                const data = await response.json();
+                if (data.error || !data.is_series) {
+                    throw new Error(data.error || 'Failed to load more episodes');
+                }
+
+                const existing = new Set(seriesEpisodes.map(e => e.id));
+                const list = document.getElementById('episodesList');
+                const newEps = Array.isArray(data.series_episodes) ? data.series_episodes : [];
+                let added = 0;
+
+                newEps.forEach(ep => {
+                    if (!existing.has(ep.id)) {
+                        existing.add(ep.id);
+                        seriesEpisodes.push(ep);
+                        list.appendChild(createEpisodeCardElement(ep));
+                        added++;
+                    }
+                });
+
+                seriesCurrentPage   = data.series_current_page   || nextPage;
+                seriesTotalEpisodes = data.series_total_episodes || seriesTotalEpisodes;
+                seriesHasMore       = !!data.series_has_more && added > 0;
+
+                renderSeasonSelector();
+                updateSelectAllButton();
+            } catch (err) {
+                console.error('Load more episodes error:', err);
+            } finally {
+                btn.disabled = false;
+                btn.textContent = 'Load more episodes';
+            }
         }
 
         // Toggle a single episode checkbox
@@ -1648,7 +2199,7 @@
         // UI state management
         // ---------------------------------------------------------------------------
         const ALL_SECTIONS = [
-            'searchSection', 'loadingState', 'seriesSection', 'streamInfo',
+            'searchSection', 'browseSection', 'loadingState', 'seriesSection', 'streamInfo',
             'progressSection', 'summarySection', 'errorSection'
         ];
 
@@ -1668,6 +2219,19 @@
             document.getElementById('loadingState').classList.add('hidden');
         }
 
+        function formatVideoQualityLabel(resolution) {
+            const raw = String(resolution || '').trim();
+            if (!raw) return 'Unknown quality';
+            const m = raw.match(/^(\d+)x(\d+)$/i);
+            if (!m) return raw;
+            const width = parseInt(m[1], 10);
+            const height = parseInt(m[2], 10);
+            const pretty = `${width}\u00d7${height}`;
+            if (height >= 1080) return `${pretty} (Full HD)`;
+            if (height >= 720)  return `${pretty} (HD)`;
+            return `${pretty} (SD)`;
+        }
+
         function showStreamInfo() {
             hideAllSections();
             document.getElementById('inputSection').classList.add('hidden');
@@ -1681,8 +2245,48 @@
                 } else {
                     thumbnailEl.classList.add('hidden');
                 }
-                document.getElementById('showName').textContent     = currentStreamData.showName     || 'Unknown Show';
-                document.getElementById('episodeTitle').textContent = currentStreamData.episodeTitle || 'Episode';
+
+                const metaRowEl = document.getElementById('streamMetaRow');
+                const badges = [];
+                if (currentStreamData.channel) {
+                    badges.push(`<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-100 dark:bg-blue-900/50 text-blue-800 dark:text-blue-300">${escapeHtml(currentStreamData.channel)}</span>`);
+                }
+                if (currentStreamData.genre && currentStreamData.genre.toLowerCase() !== (currentStreamData.channel || '').toLowerCase()) {
+                    badges.push(`<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-white/80 dark:bg-gray-800 text-gray-700 dark:text-gray-300 border border-gray-200/80 dark:border-gray-700">${escapeHtml(currentStreamData.genre)}</span>`);
+                }
+                if (currentStreamData.releaseDate) {
+                    badges.push(`<span class="inline-flex items-center gap-1 text-xs text-gray-500 dark:text-gray-400"><svg class="w-3.5 h-3.5 opacity-75" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>${escapeHtml(currentStreamData.releaseDate)}</span>`);
+                }
+                if (badges.length > 0) {
+                    metaRowEl.innerHTML = badges.join('');
+                    metaRowEl.classList.remove('hidden');
+                } else {
+                    metaRowEl.innerHTML = '';
+                    metaRowEl.classList.add('hidden');
+                }
+
+                const showName = currentStreamData.showName || 'Unknown Show';
+                document.getElementById('showName').textContent = showName;
+
+                const epTitleEl = document.getElementById('episodeTitle');
+                const epTitle = (currentStreamData.episodeTitle || '').trim();
+                if (epTitle && epTitle.toLowerCase() !== showName.trim().toLowerCase()) {
+                    epTitleEl.textContent = epTitle;
+                    epTitleEl.classList.remove('hidden');
+                } else {
+                    epTitleEl.textContent = '';
+                    epTitleEl.classList.add('hidden');
+                }
+
+                const synEl = document.getElementById('streamSynopsis');
+                if (currentStreamData.synopsis) {
+                    synEl.textContent = currentStreamData.synopsis;
+                    synEl.classList.remove('hidden');
+                } else {
+                    synEl.textContent = '';
+                    synEl.classList.add('hidden');
+                }
+
                 if (currentStreamData.mediaType === 'audio') {
                     const qualityText = currentStreamData.bitrate
                         ? `Audio Only (${currentStreamData.bitrate} kbps)`
@@ -1693,8 +2297,10 @@
                     document.getElementById('quality').textContent = qualityText;
                     document.getElementById('format').textContent  = formatText;
                 } else {
-                    document.getElementById('quality').textContent = currentStreamData.quality || 'Unknown quality';
-                    document.getElementById('format').textContent  = currentStreamData.format  || 'Unknown format';
+                    document.getElementById('quality').textContent = formatVideoQualityLabel(currentStreamData.quality);
+                    document.getElementById('format').textContent  = currentStreamData.format
+                        ? currentStreamData.format.toUpperCase()
+                        : 'Unknown format';
                 }
             }
         }
@@ -1716,6 +2322,7 @@
 
         function showError(message) {
             hideAllSections();
+            syncBrowseButtonUI();
             document.getElementById('inputSection').classList.remove('hidden');
             document.getElementById('inputError').textContent = message;
             document.getElementById('inputError').classList.remove('hidden');
@@ -1728,20 +2335,38 @@
             document.getElementById('errorSection').classList.add('hidden');
         }
 
+        function goHome() {
+            const progressSection = document.getElementById('progressSection');
+            if (progressSection && !progressSection.classList.contains('hidden')) {
+                return;
+            }
+            resetForm();
+            const input = document.getElementById('input');
+            if (input) input.focus();
+        }
+
         function resetForm() {
             document.getElementById('input').value = '';
 
             // Reset state
             activeSearchSeq++;
+            activeBrowseSeq++;
             currentPID        = null;
             currentStreamData = null;
             currentMediaType  = 'video';
             configureProgressUI('video');
             seriesEpisodes    = [];
             seriesTitle       = '';
+            seriesDescription = '';
+            seriesImage       = '';
+            seriesChannel     = '';
+            seriesGenre       = '';
             seriesBaseURL     = '';
-            seriesSlices      = [];
-            currentSliceID    = '';
+            seriesSlices        = [];
+            currentSliceID      = '';
+            seriesTotalEpisodes = 0;
+            seriesCurrentPage   = 1;
+            seriesHasMore       = false;
             selectedEpisodes  = {};
             resolvedStreams    = {};
             episodeQueue      = [];
@@ -1751,7 +2376,7 @@
             cancelEntireQueue = false;
             lastSearchQuery   = '';
             lastSearchResults = [];
-            returnToSearch    = false;
+            returnToView      = null;
             searchFilter      = 'all';
 
             // Reset Download Selected button handler in case it was swapped
@@ -1762,9 +2387,70 @@
             document.getElementById('searchResultsList').innerHTML = '';
             document.getElementById('inputSection').classList.remove('hidden');
             syncSearchFilterUI();
+            syncBrowseTypeUI();
+            syncBrowseButtonUI();
             updateSubmitButtonLabel();
             hideError();
         }
+
+        // ---------------------------------------------------------------------------
+        // Image lightbox
+        // ---------------------------------------------------------------------------
+        function toHighResBBCImage(url) {
+            const raw = String(url || '').trim();
+            if (!raw) return '';
+            if (raw.includes('/images/ic/480x480/')) {
+                return raw.replace('/images/ic/480x480/', '/images/ic/1200x1200/');
+            }
+            return raw.replace(/\/images\/ic\/[^/]+\//, '/images/ic/1280x720/');
+        }
+
+        function openImageLightbox(url, caption, event) {
+            if (event) {
+                event.stopPropagation();
+                event.preventDefault();
+            }
+            if (!url) return;
+
+            const modal = document.getElementById('imageLightbox');
+            const img   = document.getElementById('imageLightboxImg');
+            const cap   = document.getElementById('imageLightboxCaption');
+
+            const hiRes = toHighResBBCImage(url);
+            img.onerror = () => {
+                img.onerror = null;
+                if (img.src !== url) img.src = url;
+            };
+            img.src = hiRes;
+            img.alt = caption || 'Programme artwork';
+
+            if (caption) {
+                cap.textContent = caption;
+                cap.classList.remove('hidden');
+            } else {
+                cap.textContent = '';
+                cap.classList.add('hidden');
+            }
+
+            modal.classList.remove('hidden');
+        }
+
+        function closeImageLightbox() {
+            const modal = document.getElementById('imageLightbox');
+            const img   = document.getElementById('imageLightboxImg');
+            modal.classList.add('hidden');
+            img.onerror = null;
+            img.removeAttribute('src');
+        }
+
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                const modal = document.getElementById('imageLightbox');
+                if (modal && !modal.classList.contains('hidden')) {
+                    closeImageLightbox();
+                }
+            }
+        });
 
         // ---------------------------------------------------------------------------
         // Confirmation modal
@@ -1850,6 +2536,8 @@
         // ---------------------------------------------------------------------------
         syncThemeToggleUI();
         syncSearchFilterUI();
+        syncBrowseTypeUI();
+        syncBrowseButtonUI();
         updateSubmitButtonLabel();
         connectWebSocket();
 

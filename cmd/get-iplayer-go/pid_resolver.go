@@ -72,11 +72,14 @@ func IsSeriesURL(input string) bool {
 
 // SeriesEpisode represents a single episode in a series.
 type SeriesEpisode struct {
-	ID       string `json:"id"`
-	Title    string `json:"title"`
-	Subtitle string `json:"subtitle"`
-	Synopsis string `json:"synopsis"`
-	ImageURL string `json:"image_url"`
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Subtitle    string `json:"subtitle"`
+	Synopsis    string `json:"synopsis"`
+	ImageURL    string `json:"image_url"`
+	ReleaseDate string `json:"release_date,omitempty"`
+	Duration    string `json:"duration,omitempty"`
+	Quality     string `json:"quality,omitempty"` // "HD" or "SD" when known for TV episodes
 }
 
 // SeriesSlice represents a selectable season/slice on an iPlayer brand page.
@@ -85,13 +88,21 @@ type SeriesSlice struct {
 	Title string `json:"title"`
 }
 
-// SeriesResult contains the discovered episodes and optional season metadata
+// SeriesResult contains the discovered episodes and optional season/branding metadata
 // for a BBC brand or series.
 type SeriesResult struct {
 	Title          string          `json:"title,omitempty"`
+	Description    string          `json:"description,omitempty"`
+	ImageURL       string          `json:"image_url,omitempty"`
+	Channel        string          `json:"channel,omitempty"`
+	Genre          string          `json:"genre,omitempty"`
 	BaseURL        string          `json:"base_url,omitempty"`
 	CurrentSliceID string          `json:"current_slice_id,omitempty"`
 	Slices         []SeriesSlice   `json:"slices,omitempty"`
+	TotalEpisodes  int             `json:"total_episodes,omitempty"`
+	CurrentPage    int             `json:"current_page,omitempty"`
+	PerPage        int             `json:"per_page,omitempty"`
+	HasMore        bool            `json:"has_more,omitempty"`
 	Episodes       []SeriesEpisode `json:"episodes"`
 }
 
@@ -142,6 +153,42 @@ func extractReduxStateJSON(html string) (string, error) {
 	return html[startIdx : startIdx+endIdx], nil
 }
 
+func formatBBCDate(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	for _, layout := range []string{
+		time.RFC3339Nano,
+		time.RFC3339,
+		"2006-01-02",
+	} {
+		if t, err := time.Parse(layout, raw); err == nil {
+			return t.Format("2 Jan 2006")
+		}
+	}
+	return raw
+}
+
+func extractIPlayerEpisodeDuration(epMap map[string]interface{}) string {
+	versions, ok := epMap["versions"].([]interface{})
+	if !ok {
+		return ""
+	}
+	for _, rawVer := range versions {
+		ver, ok := rawVer.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		if dur, ok := ver["duration"].(map[string]interface{}); ok {
+			if txt := payloadString(dur, "text"); txt != "" {
+				return txt
+			}
+		}
+	}
+	return ""
+}
+
 func extractSeriesResultFromState(state map[string]interface{}, pageURL string) (*SeriesResult, error) {
 	entitiesNode, ok := state["entities"].(map[string]interface{})
 	if !ok {
@@ -170,7 +217,10 @@ func extractSeriesResultFromState(state map[string]interface{}, pageURL string) 
 			continue
 		}
 
-		ep := SeriesEpisode{ID: pid}
+		ep := SeriesEpisode{
+			ID:       pid,
+			Duration: extractIPlayerEpisodeDuration(epMap),
+		}
 
 		if titleNode, ok := epMap["title"].(map[string]interface{}); ok {
 			if defTitle, ok := titleNode["default"].(string); ok {
@@ -199,6 +249,10 @@ func extractSeriesResultFromState(state map[string]interface{}, pageURL string) 
 			}
 		}
 
+		if rel := payloadString(epMap, "release_date_time"); rel != "" {
+			ep.ReleaseDate = formatBBCDate(rel)
+		}
+
 		episodes = append(episodes, ep)
 	}
 
@@ -213,6 +267,11 @@ func extractSeriesResultFromState(state map[string]interface{}, pageURL string) 
 
 	if headerNode, ok := state["header"].(map[string]interface{}); ok {
 		res.Title = payloadString(headerNode, "title")
+		res.Description = payloadString(headerNode, "subtitle")
+		res.Genre = payloadString(headerNode, "genre")
+		if imgTmpl := payloadString(headerNode, "imageTemplate"); imgTmpl != "" {
+			res.ImageURL = strings.ReplaceAll(imgTmpl, "{recipe}", "640x360")
+		}
 		res.CurrentSliceID = payloadString(headerNode, "currentSliceId")
 
 		if rawSlices, ok := headerNode["availableSlices"].([]interface{}); ok {
@@ -231,6 +290,21 @@ func extractSeriesResultFromState(state map[string]interface{}, pageURL string) 
 					Title: title,
 				})
 			}
+		}
+	}
+
+	if pagNode, ok := state["pagination"].(map[string]interface{}); ok {
+		if cur, ok := pagNode["currentPage"].(float64); ok && cur > 0 {
+			res.CurrentPage = int(cur)
+		}
+		if total, ok := pagNode["totalEpisodes"].(float64); ok && total > 0 {
+			res.TotalEpisodes = int(total)
+		}
+		if per, ok := pagNode["perPage"].(float64); ok && per > 0 {
+			res.PerPage = int(per)
+		}
+		if totalPages, ok := pagNode["totalPages"].(float64); ok && res.CurrentPage > 0 && res.CurrentPage < int(totalPages) {
+			res.HasMore = true
 		}
 	}
 
@@ -275,10 +349,11 @@ func extractSchemaSeriesEpisodes(html string) (*SeriesResult, error) {
 			}
 
 			ep := SeriesEpisode{
-				ID:       pid,
-				Title:    payloadString(epMap, "name"),
-				Synopsis: payloadString(epMap, "description"),
-				ImageURL: payloadString(epMap, "image"),
+				ID:          pid,
+				Title:       payloadString(epMap, "name"),
+				Synopsis:    payloadString(epMap, "description"),
+				ImageURL:    payloadString(epMap, "image"),
+				ReleaseDate: formatBBCDate(payloadString(epMap, "datePublished")),
 			}
 
 			if episodeNum, ok := epMap["episodeNumber"].(float64); ok && episodeNum > 0 {
@@ -297,8 +372,10 @@ func extractSchemaSeriesEpisodes(html string) (*SeriesResult, error) {
 
 		if len(episodes) > 0 {
 			return &SeriesResult{
-				Title:    seriesName,
-				Episodes: episodes,
+				Title:       seriesName,
+				Description: payloadString(payload, "description"),
+				ImageURL:    payloadString(payload, "image"),
+				Episodes:    episodes,
 			}, nil
 		}
 	}
@@ -398,8 +475,13 @@ func extractSoundsNextDataEpisodes(html string) (result *SeriesResult, hasMore b
 		return nil, false, errors.New("no queries found in __NEXT_DATA__")
 	}
 
-	var seriesTitle string
-	var episodes []SeriesEpisode
+	var (
+		seriesTitle       string
+		seriesDescription string
+		seriesImageURL    string
+		seriesChannel     string
+		episodes          []SeriesEpisode
+	)
 
 	for _, rawQuery := range queries {
 		qMap, ok := rawQuery.(map[string]interface{})
@@ -420,8 +502,41 @@ func extractSoundsNextDataEpisodes(html string) (result *SeriesResult, hasMore b
 			}
 
 			modID := payloadString(mod, "id")
-			if modID == "container" && seriesTitle == "" {
-				seriesTitle = payloadString(mod, "title")
+			if modID == "container" {
+				if seriesTitle == "" {
+					seriesTitle = payloadString(mod, "title")
+				}
+				if seriesDescription == "" {
+					seriesDescription = payloadString(mod, "description")
+				}
+				if cData, ok := mod["data"].(map[string]interface{}); ok {
+					if seriesTitle == "" {
+						if titles, ok := cData["titles"].(map[string]interface{}); ok {
+							seriesTitle = payloadString(titles, "primary")
+						}
+					}
+					if seriesDescription == "" {
+						if syn, ok := cData["synopses"].(map[string]interface{}); ok {
+							seriesDescription = payloadString(syn, "short")
+							if seriesDescription == "" {
+								seriesDescription = payloadString(syn, "medium")
+							}
+						}
+					}
+					if seriesImageURL == "" {
+						if img := payloadString(cData, "image_url"); img != "" {
+							seriesImageURL = strings.ReplaceAll(img, "{recipe}", "480x480")
+						}
+					}
+					if seriesChannel == "" {
+						if netMap, ok := cData["network"].(map[string]interface{}); ok {
+							seriesChannel = payloadString(netMap, "short_title")
+							if seriesChannel == "" {
+								seriesChannel = payloadString(netMap, "title")
+							}
+						}
+					}
+				}
 			}
 
 			items, ok := mod["data"].([]interface{})
@@ -484,6 +599,18 @@ func extractSoundsNextDataEpisodes(html string) (result *SeriesResult, hasMore b
 					ep.ImageURL = strings.ReplaceAll(imgURL, "{recipe}", "640x360")
 				}
 
+				if release, ok := item["release"].(map[string]interface{}); ok {
+					if lbl := payloadString(release, "label"); lbl != "" {
+						ep.ReleaseDate = lbl
+					} else if dt := payloadString(release, "date"); dt != "" {
+						ep.ReleaseDate = formatBBCDate(dt)
+					}
+				}
+
+				if dur, ok := item["duration"].(map[string]interface{}); ok {
+					ep.Duration = payloadString(dur, "label")
+				}
+
 				episodes = append(episodes, ep)
 			}
 		}
@@ -494,8 +621,11 @@ func extractSoundsNextDataEpisodes(html string) (result *SeriesResult, hasMore b
 	}
 
 	return &SeriesResult{
-		Title:    seriesTitle,
-		Episodes: episodes,
+		Title:       seriesTitle,
+		Description: seriesDescription,
+		ImageURL:    seriesImageURL,
+		Channel:     seriesChannel,
+		Episodes:    episodes,
 	}, hasMore, nil
 }
 
@@ -508,6 +638,111 @@ func soundsPageURL(baseURL string, page int) string {
 	q.Set("page", fmt.Sprintf("%d", page))
 	u.RawQuery = q.Encode()
 	return u.String()
+}
+
+type iblBatchEpisodesResponse struct {
+	Episodes []struct {
+		ID              string `json:"id"`
+		ReleaseDateTime string `json:"release_date_time"`
+		Versions        []struct {
+			HD             bool   `json:"hd"`
+			FirstBroadcast string `json:"first_broadcast"`
+			Duration       struct {
+				Text string `json:"text"`
+			} `json:"duration"`
+		} `json:"versions"`
+	} `json:"episodes"`
+}
+
+// enrichIPlayerEpisodeDates best-effort populates ReleaseDate, Quality (HD/SD),
+// and Duration for iPlayer episodes via BBC's iBL batch episodes endpoint.
+func enrichIPlayerEpisodeDates(client *http.Client, res *SeriesResult) {
+	if res == nil || len(res.Episodes) == 0 {
+		return
+	}
+
+	var missingPIDs []string
+	for _, ep := range res.Episodes {
+		if (ep.ReleaseDate == "" || ep.Quality == "") && pidRegex.MatchString(ep.ID) {
+			missingPIDs = append(missingPIDs, ep.ID)
+		}
+	}
+	if len(missingPIDs) == 0 {
+		return
+	}
+
+	type epInfo struct {
+		date     string
+		duration string
+		quality  string
+	}
+	byID := make(map[string]epInfo, len(missingPIDs))
+
+	const batchSize = 20
+	for start := 0; start < len(missingPIDs); start += batchSize {
+		end := start + batchSize
+		if end > len(missingPIDs) {
+			end = len(missingPIDs)
+		}
+
+		iblURL := fmt.Sprintf("%s/ibl/v1/episodes/%s",
+			strings.TrimRight(iblAPIBaseURL, "/"),
+			strings.Join(missingPIDs[start:end], ","))
+
+		body, err := fetchSearchJSON(client, iblURL)
+		if err != nil {
+			continue
+		}
+
+		var payload iblBatchEpisodesResponse
+		if err := json.Unmarshal(body, &payload); err != nil {
+			continue
+		}
+
+		for _, el := range payload.Episodes {
+			if el.ID == "" {
+				continue
+			}
+			var info epInfo
+			if el.ReleaseDateTime != "" {
+				info.date = formatBBCDate(el.ReleaseDateTime)
+			}
+			hasHD := false
+			for _, v := range el.Versions {
+				if v.HD {
+					hasHD = true
+				}
+				if info.date == "" && strings.TrimSpace(v.FirstBroadcast) != "" {
+					info.date = strings.TrimSpace(v.FirstBroadcast)
+				}
+				if info.duration == "" && strings.TrimSpace(v.Duration.Text) != "" {
+					info.duration = strings.TrimSpace(v.Duration.Text)
+				}
+			}
+			if len(el.Versions) > 0 {
+				if hasHD {
+					info.quality = "HD"
+				} else {
+					info.quality = "SD"
+				}
+			}
+			byID[el.ID] = info
+		}
+	}
+
+	for i := range res.Episodes {
+		if info, ok := byID[res.Episodes[i].ID]; ok {
+			if res.Episodes[i].ReleaseDate == "" && info.date != "" {
+				res.Episodes[i].ReleaseDate = info.date
+			}
+			if res.Episodes[i].Duration == "" && info.duration != "" {
+				res.Episodes[i].Duration = info.duration
+			}
+			if res.Episodes[i].Quality == "" && info.quality != "" {
+				res.Episodes[i].Quality = info.quality
+			}
+		}
+	}
 }
 
 // FetchSeriesResult fetches a BBC series/brand page and parses available episodes
@@ -526,6 +761,7 @@ func FetchSeriesResult(seriesURL string) (*SeriesResult, error) {
 		var state map[string]interface{}
 		if unmarshalErr := json.Unmarshal([]byte(jsonStr), &state); unmarshalErr == nil {
 			if res, stateErr := extractSeriesResultFromState(state, finalURL); stateErr == nil {
+				enrichIPlayerEpisodeDates(client, res)
 				return res, nil
 			}
 		}
@@ -711,6 +947,22 @@ func TryFetchSeries(input string) (series *SeriesResult, isSeries bool, pid stri
 				res.Title = metadata.EpisodeTitle
 			case show != "" && !strings.Contains(strings.ToLower(res.Title), strings.ToLower(show)):
 				res.Title = fmt.Sprintf("%s — %s", show, res.Title)
+			}
+			if res.Description == "" {
+				if s := strings.TrimSpace(metadata.ShortSynopsis); s != "" {
+					res.Description = s
+				} else if s := strings.TrimSpace(metadata.LongSynopsis); s != "" {
+					res.Description = s
+				}
+			}
+			if res.Channel == "" {
+				res.Channel = strings.TrimSpace(metadata.Channel)
+			}
+			if res.Genre == "" {
+				res.Genre = strings.TrimSpace(metadata.Genre)
+			}
+			if res.ImageURL == "" && metadata.ThumbnailPID != "" {
+				res.ImageURL = fmt.Sprintf("https://ichef.bbci.co.uk/images/ic/640x360/%s.jpg", metadata.ThumbnailPID)
 			}
 		}
 		return res, true, pid, pidType, metadata, fetchErr

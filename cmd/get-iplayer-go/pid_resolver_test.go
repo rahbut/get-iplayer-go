@@ -428,7 +428,15 @@ func TestFetchSeriesResultSoundsNextDataPagination(t *testing.T) {
 			fmt.Fprint(w, `<html><script id="__NEXT_DATA__" type="application/json">{
 				"props": {"pageProps": {"dehydratedState": {"queries": [{
 					"state": {"data": {"data": [
-						{"id": "container", "title": "Example Radio Show"},
+						{
+							"id": "container",
+							"title": "Example Radio Show",
+							"description": "Daily example podcast.",
+							"data": {
+								"image_url": "https://ichef.bbci.co.uk/images/ic/{recipe}/p0123499.jpg",
+								"network": {"short_title": "Radio 4"}
+							}
+						},
 						{"id": "container_list",
 						 "uris": {"pagination": {"offset": 0, "limit": 2, "total": 3}},
 						 "data": [
@@ -438,7 +446,9 @@ func TestFetchSeriesResultSoundsNextDataPagination(t *testing.T) {
 								"urn": "urn:bbc:radio:episode:p0123456",
 								"titles": {"primary": "Example Radio Show", "secondary": "Example Topic 1", "entity_title": "Example Topic 1"},
 								"synopses": {"short": "First example synopsis."},
-								"image_url": "https://ichef.bbci.co.uk/images/ic/{recipe}/p0123450.jpg"
+								"image_url": "https://ichef.bbci.co.uk/images/ic/{recipe}/p0123450.jpg",
+								"release": {"label": "15 Dec 2026"},
+								"duration": {"label": "40 mins"}
 							},
 							{
 								"type": "playable_item",
@@ -502,7 +512,101 @@ func TestFetchSeriesResultSoundsNextDataPagination(t *testing.T) {
 			t.Errorf("episode[%d].ID = %q, want %q (must come from urn, not vpid)", i, res.Episodes[i].ID, want)
 		}
 	}
+	if res.Description != "Daily example podcast." || res.Channel != "Radio 4" || res.ImageURL != "https://ichef.bbci.co.uk/images/ic/480x480/p0123499.jpg" {
+		t.Errorf("unexpected Sounds branding: desc=%q channel=%q img=%q", res.Description, res.Channel, res.ImageURL)
+	}
+	if res.Episodes[0].ReleaseDate != "15 Dec 2026" || res.Episodes[0].Duration != "40 mins" {
+		t.Errorf("unexpected Sounds episode date/duration: %+v", res.Episodes[0])
+	}
 	if res.Episodes[0].ImageURL != "https://ichef.bbci.co.uk/images/ic/640x360/p0123450.jpg" {
 		t.Errorf("episode[0].ImageURL = %q", res.Episodes[0].ImageURL)
+	}
+}
+
+func TestEnrichIPlayerEpisodeDatesAndBranding(t *testing.T) {
+	iblServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/ibl/v1/episodes/m0012346,m0012347" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{
+				"episodes": [
+					{
+						"id": "m0012346",
+						"release_date_time": "2024-04-22T00:00:00.000Z",
+						"versions": [{"hd": true, "first_broadcast": "22 Apr 2024", "duration": {"text": "59 mins"}}]
+					},
+					{
+						"id": "m0012347",
+						"release_date_time": "1999-12-30T00:00:00.000Z",
+						"versions": [{"hd": false, "first_broadcast": "30 Dec 1999", "duration": {"text": "30 mins"}}]
+					}
+				]
+			}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer iblServer.Close()
+
+	origIBL := iblAPIBaseURL
+	iblAPIBaseURL = iblServer.URL
+	defer func() { iblAPIBaseURL = origIBL }()
+
+	rawState := `{
+		"header": {
+			"title": "Example Show",
+			"subtitle": "Overall description of the example show.",
+			"genre": "Science & Nature",
+			"imageTemplate": "https://ichef.bbci.co.uk/images/ic/{recipe}/p0123459.jpg",
+			"currentSliceId": "b0123456-structural-1-p0000001"
+		},
+		"pagination": {
+			"currentPage": 1,
+			"totalEpisodes": 100,
+			"totalPages": 3,
+			"perPage": 36
+		},
+		"entities": {
+			"results": [
+				{
+					"episode": {
+						"id": "m0012346",
+						"title": {"default": "Example Show"},
+						"subtitle": {"default": "Series 1: Episode 1"},
+						"versions": [{"duration": {"text": "59 mins"}}]
+					}
+				},
+				{
+					"episode": {
+						"id": "m0012347",
+						"title": {"default": "Example Show"},
+						"subtitle": {"default": "Archive Episode"},
+						"versions": [{"duration": {"text": "30 mins"}}]
+					}
+				}
+			]
+		}
+	}`
+	var state map[string]interface{}
+	if err := json.Unmarshal([]byte(rawState), &state); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+
+	res, err := extractSeriesResultFromState(state, "https://www.bbc.co.uk/iplayer/episodes/b0123456")
+	if err != nil {
+		t.Fatalf("extractSeriesResultFromState: %v", err)
+	}
+	enrichIPlayerEpisodeDates(iblServer.Client(), res)
+
+	if res.Description != "Overall description of the example show." || res.Genre != "Science & Nature" || res.ImageURL != "https://ichef.bbci.co.uk/images/ic/640x360/p0123459.jpg" {
+		t.Errorf("unexpected iPlayer branding: %+v", res)
+	}
+	if res.Episodes[0].ReleaseDate != "22 Apr 2024" || res.Episodes[0].Duration != "59 mins" || res.Episodes[0].Quality != "HD" {
+		t.Errorf("unexpected enriched HD episode: %+v", res.Episodes[0])
+	}
+	if res.Episodes[1].ReleaseDate != "30 Dec 1999" || res.Episodes[1].Duration != "30 mins" || res.Episodes[1].Quality != "SD" {
+		t.Errorf("unexpected enriched SD episode: %+v", res.Episodes[1])
+	}
+	if res.CurrentPage != 1 || res.TotalEpisodes != 100 || !res.HasMore {
+		t.Errorf("unexpected pagination metadata: page=%d total=%d hasMore=%v", res.CurrentPage, res.TotalEpisodes, res.HasMore)
 	}
 }

@@ -12,6 +12,8 @@
 *.jpg
 *.png
 *.jpeg
+!docs/*.png
+!docs/*.jpg
 
 # Temporary files
 *.tmp

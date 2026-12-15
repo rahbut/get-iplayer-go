@@ -7,6 +7,28 @@ import (
 	"time"
 )
 
+func TestSortStreamsNumericResolution(t *testing.T) {
+	streams := []StreamInfo{
+		{Format: "dash", Resolution: "704x396", Bitrate: 1600},
+		{Format: "dash", Resolution: "960x540", Bitrate: 2800},
+		{Format: "hls", Resolution: "1920x1080", Bitrate: 9000},
+		{Format: "dash", Resolution: "1280x720", Bitrate: 5390},
+		{Format: "dash", Resolution: "1920x1080", Bitrate: 8810},
+	}
+
+	sortStreams(streams)
+
+	want := []string{"1920x1080", "1280x720", "960x540", "704x396", "1920x1080"}
+	for i, w := range want {
+		if streams[i].Resolution != w {
+			t.Errorf("streams[%d].Resolution = %q (format=%s), want %q", i, streams[i].Resolution, streams[i].Format, w)
+		}
+	}
+	if streams[0].Format != "dash" || streams[len(streams)-1].Format != "hls" {
+		t.Errorf("expected DASH streams before HLS, got first=%s last=%s", streams[0].Format, streams[len(streams)-1].Format)
+	}
+}
+
 func TestSelectAudioOnlyStream(t *testing.T) {
 	t.Run("prefers highest bitrate DASH and ignores HLS", func(t *testing.T) {
 		candidates := []audioStreamCandidate{

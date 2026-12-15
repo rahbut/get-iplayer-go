@@ -301,6 +301,45 @@ func selectAudioOnlyStream(candidates []audioStreamCandidate) (StreamInfo, bool)
 	}, true
 }
 
+// resolutionPixels parses a "WxH" resolution string into total pixel count for numeric comparison.
+func resolutionPixels(res string) int {
+	parts := strings.Split(strings.ToLower(strings.TrimSpace(res)), "x")
+	if len(parts) != 2 {
+		return 0
+	}
+	w, errW := strconv.Atoi(parts[0])
+	h, errH := strconv.Atoi(parts[1])
+	if errW != nil || errH != nil || w <= 0 || h <= 0 {
+		return 0
+	}
+	return w * h
+}
+
+// sortStreams orders streams by DASH over HLS, highest numeric resolution, then highest bitrate.
+func sortStreams(streams []StreamInfo) {
+	sort.Slice(streams, func(i, j int) bool {
+		// First priority: Prefer DASH over HLS
+		if streams[i].Format != streams[j].Format {
+			if streams[i].Format == "dash" {
+				return true
+			}
+			if streams[j].Format == "dash" {
+				return false
+			}
+		}
+
+		// Second priority: Prefer higher resolution numerically (1920x1080 > 1280x720 > 704x396)
+		pi := resolutionPixels(streams[i].Resolution)
+		pj := resolutionPixels(streams[j].Resolution)
+		if pi != pj {
+			return pi > pj
+		}
+
+		// Third priority: Highest bitrate
+		return streams[i].Bitrate > streams[j].Bitrate
+	})
+}
+
 // FindStreams fetches the playlist, gets the VPID, queries mediaselector,
 // finds the best stream, and attempts to synthesize a 1080p stream.
 func FindStreams(pid string) ([]StreamInfo, error) {
@@ -602,53 +641,37 @@ func findStreamsWithInfo(pid, pidType string, metadata *ProgrammeMetadata) ([]St
 			fmt.Printf("TEST MODE: Using unmodified 720p stream (no 1080p enhancement)\n")
 			// Just use the original stream as-is for testing
 		} else {
-			fmt.Printf("Using enhanced 1080p stream\n")
-
 			fhdStream, err := synthesizeFHDStream(*bestDash, userAgent)
 			if err != nil {
-				return nil, fmt.Errorf("failed to synthesize 1080p stream: %v", err)
-			}
+				fmt.Printf("1080p stream unavailable (%v), falling back to %s\n", err, bestDash.Resolution)
+			} else {
+				// Validate the 1080p segments exist
+				valid := true
+				re := regexp.MustCompile(`(http[^/]+//[^/]+/[^/]+/[^/]+/[^/]+/[^/]+/(vf_[^/]+)\.ism)`)
+				matches := re.FindStringSubmatch(bestDash.URL)
+				if len(matches) >= 3 {
+					baseURL := matches[1]
+					filename := matches[2]
+					testSegmentURL := baseURL + "/" + filename + "-video=12000000.dash"
 
-			// Validate the 1080p segments exist
-			re := regexp.MustCompile(`(http[^/]+//[^/]+/[^/]+/[^/]+/[^/]+/[^/]+/(vf_[^/]+)\.ism)`)
-			matches := re.FindStringSubmatch(bestDash.URL)
-			if len(matches) >= 3 {
-				baseURL := matches[1]
-				filename := matches[2]
-				testSegmentURL := baseURL + "/" + filename + "-video=12000000.dash"
-
-				if !validateStreamURL(testSegmentURL, userAgent) {
-					return nil, fmt.Errorf("1080p segments not accessible (validation failed)")
+					if !validateStreamURL(testSegmentURL, userAgent) {
+						fmt.Printf("1080p segments not accessible, falling back to %s\n", bestDash.Resolution)
+						_ = os.Remove(fhdStream.URL)
+						valid = false
+					}
+				}
+				if valid {
+					fmt.Printf("Using enhanced 1080p stream\n")
+					streams = append(streams, fhdStream)
 				}
 			}
-			// If we can't construct validation URL, proceed anyway (accept the risk)
-			streams = append(streams, fhdStream)
 		}
 	} else {
 		return nil, fmt.Errorf("no DASH streams found")
 	}
 
 	// Sort streams: Prefer DASH over HLS, then highest resolution, then highest bitrate
-	sort.Slice(streams, func(i, j int) bool {
-		// First priority: Prefer DASH over HLS
-		if streams[i].Format != streams[j].Format {
-			if streams[i].Format == "dash" {
-				return true
-			}
-			if streams[j].Format == "dash" {
-				return false
-			}
-		}
-
-		// Second priority: Prefer higher resolution (1080p > 720p)
-		if streams[i].Resolution != streams[j].Resolution {
-			// Simple comparison: 1920x1080 > 1280x720
-			return streams[i].Resolution > streams[j].Resolution
-		}
-
-		// Third priority: Highest bitrate
-		return streams[i].Bitrate > streams[j].Bitrate
-	})
+	sortStreams(streams)
 
 	// Fetch programme metadata for tagging if we don't already have it
 	if metadata == nil {
