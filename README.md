@@ -2,6 +2,8 @@
 
 A high-performance Go rewrite of [get_iplayer](https://github.com/get-iplayer/get_iplayer) for downloading BBC iPlayer video programmes and BBC Sounds audio. Available as both a command-line tool and a self-hosted web UI in a single binary.
 
+![get-iplayer-go Web UI](docs/web-ui-browse.png)
+
 ## Features
 
 - **BBC iPlayer & BBC Sounds support** — downloads TV programmes in up to 1080p MP4 and radio/podcasts in high-bitrate (up to 320 kbps) M4A
@@ -109,9 +111,7 @@ All done!
 ./get-iplayer-go web
 ```
 
-Opens a web interface at `http://localhost:7373`:
-
-![get-iplayer-go Web UI](docs/web-ui-browse.png)
+Opens a web interface at `http://localhost:7373` with:
 
 - **Unified search & direct input** — type a programme name to search BBC iPlayer and BBC Sounds together with inline **All / TV (iPlayer) / Radio (Sounds)** filtering, or paste any BBC URL / 8-character PID to jump straight in (the button switches between **Search** and **Process** automatically)
 - **Browse by category** — click **Browse** to explore on-demand TV (Popular, Drama & Soaps, Films, Documentaries, Science & Nature, From the Archive, etc.) and BBC Sounds categories (Podcasts, Comedy, Drama, Music, etc.) with **Load more** pagination and live TV/radio streams omitted
