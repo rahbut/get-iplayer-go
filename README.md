@@ -114,7 +114,7 @@ All done!
 Opens a web interface at `http://localhost:7373` with:
 
 - **Unified search & direct input** — type a programme name to search BBC iPlayer and BBC Sounds together with inline **All / TV (iPlayer) / Radio (Sounds)** filtering, or paste any BBC URL / 8-character PID to jump straight in (the button switches between **Search** and **Process** automatically)
-- **Browse by category** — click **Browse** to explore on-demand TV (Popular, Drama & Soaps, Films, Documentaries, Science & Nature, From the Archive, etc.) and BBC Sounds categories (Podcasts, Comedy, Drama, Music, etc.) with **Load more** pagination and live TV/radio streams omitted
+- **Browse by category** — explore on-demand TV (Popular, Drama & Soaps, Films, Documentaries, Science & Nature, From the Archive, etc.) and BBC Sounds categories (Podcasts, Comedy, Drama, Music, etc.) right below the search bar by default, with **Load more** pagination and live TV/radio streams omitted
 - **Single episodes & films** — view channel, genre, broadcast date, synopsis, and detected stream quality (`Full HD`, `HD`, `SD`, or `Audio Only`), then download in one click
 - **Brands & series** — click any show from Search/Browse or paste a series/brand URL or PID to see a show header banner (artwork, channel, genre, description) and episode list with broadcast dates, durations, and `HD`/`SD` indicators
   - Switch seasons directly via the Season Explorer dropdown when available

@@ -745,6 +745,47 @@ func enrichIPlayerEpisodeDates(client *http.Client, res *SeriesResult) {
 	}
 }
 
+func hasExplicitSeriesSelection(rawURL string) bool {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+	q := u.Query()
+	return strings.TrimSpace(q.Get("seriesId")) != "" || strings.TrimSpace(q.Get("page")) != ""
+}
+
+// latestStructuralSliceID returns the ID of the last chronological ("-structural-")
+// season slice when multiple slices are present. Editorial "-manual-" slices already
+// place the latest featured series first, so they return "" to preserve BBC's default.
+func latestStructuralSliceID(slices []SeriesSlice) string {
+	if len(slices) <= 1 {
+		return ""
+	}
+	latest := ""
+	for _, s := range slices {
+		if strings.Contains(strings.ToLower(s.ID), "-structural-") {
+			latest = s.ID
+		}
+	}
+	return latest
+}
+
+func parseIPlayerReduxSeries(html, pageURL string) (*SeriesResult, bool) {
+	jsonStr, err := extractReduxStateJSON(html)
+	if err != nil {
+		return nil, false
+	}
+	var state map[string]interface{}
+	if err := json.Unmarshal([]byte(jsonStr), &state); err != nil {
+		return nil, false
+	}
+	res, err := extractSeriesResultFromState(state, pageURL)
+	if err != nil {
+		return nil, false
+	}
+	return res, true
+}
+
 // FetchSeriesResult fetches a BBC series/brand page and parses available episodes
 // (and season slices when available via iPlayer Redux state).
 // Supports iPlayer Redux state, BBC Sounds __NEXT_DATA__, and /programmes JSON-LD pages with pagination.
@@ -757,14 +798,22 @@ func FetchSeriesResult(seriesURL string) (*SeriesResult, error) {
 	}
 
 	// Prefer iPlayer Redux state when present: it includes richer subtitles and Season Explorer slices.
-	if jsonStr, reduxErr := extractReduxStateJSON(html); reduxErr == nil {
-		var state map[string]interface{}
-		if unmarshalErr := json.Unmarshal([]byte(jsonStr), &state); unmarshalErr == nil {
-			if res, stateErr := extractSeriesResultFromState(state, finalURL); stateErr == nil {
-				enrichIPlayerEpisodeDates(client, res)
-				return res, nil
+	if res, ok := parseIPlayerReduxSeries(html, finalURL); ok {
+		if !hasExplicitSeriesSelection(seriesURL) {
+			if latestID := latestStructuralSliceID(res.Slices); latestID != "" && latestID != res.CurrentSliceID && res.BaseURL != "" {
+				latestURL := fmt.Sprintf("%s?seriesId=%s", res.BaseURL, url.QueryEscape(latestID))
+				if latestHTML, latestFinalURL, latestErr := fetchPageHTML(client, latestURL); latestErr == nil {
+					if latestRes, latestOK := parseIPlayerReduxSeries(latestHTML, latestFinalURL); latestOK {
+						if len(latestRes.Slices) == 0 {
+							latestRes.Slices = res.Slices
+						}
+						res = latestRes
+					}
+				}
 			}
 		}
+		enrichIPlayerEpisodeDates(client, res)
+		return res, nil
 	}
 
 	// Check BBC Sounds Next.js payload (__NEXT_DATA__) with ?page=N pagination.

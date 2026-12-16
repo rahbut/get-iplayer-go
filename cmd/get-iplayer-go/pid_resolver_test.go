@@ -610,3 +610,140 @@ func TestEnrichIPlayerEpisodeDatesAndBranding(t *testing.T) {
 		t.Errorf("unexpected pagination metadata: page=%d total=%d hasMore=%v", res.CurrentPage, res.TotalEpisodes, res.HasMore)
 	}
 }
+
+func TestLatestStructuralSliceID(t *testing.T) {
+	tests := []struct {
+		name   string
+		slices []SeriesSlice
+		want   string
+	}{
+		{
+			name:   "empty slices",
+			slices: nil,
+			want:   "",
+		},
+		{
+			name: "single slice",
+			slices: []SeriesSlice{
+				{ID: "unsliced", Title: "Episodes"},
+			},
+			want: "",
+		},
+		{
+			name: "structural slices return latest",
+			slices: []SeriesSlice{
+				{ID: "b0123456-structural-1-p0000001", Title: "Series 1"},
+				{ID: "b0123456-structural-2-p0000002", Title: "Series 2"},
+				{ID: "b0123456-structural-3-p0000003", Title: "Series 3"},
+			},
+			want: "b0123456-structural-3-p0000003",
+		},
+		{
+			name: "manual slices preserve BBC default order",
+			slices: []SeriesSlice{
+				{ID: "b0123456-manual-1-series_24", Title: "Series 24"},
+				{ID: "b0123456-manual-2-extras", Title: "Extras"},
+				{ID: "b0123456-manual-3-series_23", Title: "Series 23"},
+			},
+			want: "",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := latestStructuralSliceID(tc.slices); got != tc.want {
+				t.Errorf("latestStructuralSliceID() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestFetchSeriesResultDefaultsToLatestStructuralSeason(t *testing.T) {
+	makeReduxHTML := func(currentSliceID, epID, epSubtitle string, slicesJSON string) string {
+		return fmt.Sprintf(`<html><script>window.__IPLAYER_REDUX_STATE__ = {
+			"header": {
+				"title": "Example Show",
+				"currentSliceId": %q,
+				"availableSlices": %s
+			},
+			"entities": {
+				"results": [{
+					"episode": {
+						"id": %q,
+						"title": {"default": "Example Show"},
+						"subtitle": {"default": %q},
+						"release_date_time": "2026-11-12T00:00:00Z"
+					}
+				}]
+			}
+		};</script></html>`, currentSliceID, slicesJSON, epID, epSubtitle)
+	}
+
+	structuralSlices := `[
+		{"id": "b0123456-structural-1-p0000001", "title": "Series 1"},
+		{"id": "b0123456-structural-2-p0000002", "title": "Series 2"},
+		{"id": "b0123456-structural-3-p0000003", "title": "Series 3"}
+	]`
+	manualSlices := `[
+		{"id": "b0999999-manual-1-series_24", "title": "Series 24"},
+		{"id": "b0999999-manual-2-series_23", "title": "Series 23"}
+	]`
+
+	iblServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"episodes":[]}`))
+	}))
+	defer iblServer.Close()
+	origIBL := iblAPIBaseURL
+	iblAPIBaseURL = iblServer.URL
+	defer func() { iblAPIBaseURL = origIBL }()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/iplayer/episodes/b0123456":
+			switch r.URL.Query().Get("seriesId") {
+			case "", "b0123456-structural-1-p0000001":
+				fmt.Fprint(w, makeReduxHTML("b0123456-structural-1-p0000001", "m0000001", "Series 1: Episode 1", structuralSlices))
+			case "b0123456-structural-3-p0000003":
+				fmt.Fprint(w, makeReduxHTML("b0123456-structural-3-p0000003", "m0000003", "Series 3: Episode 1", structuralSlices))
+			default:
+				http.NotFound(w, r)
+			}
+		case "/iplayer/episodes/b0999999":
+			fmt.Fprint(w, makeReduxHTML("b0999999-manual-1-series_24", "m0000024", "Series 24: Episode 1", manualSlices))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	// 1. Bare brand URL with structural slices should automatically load the latest season (Series 3).
+	res, err := FetchSeriesResult(srv.URL + "/iplayer/episodes/b0123456")
+	if err != nil {
+		t.Fatalf("FetchSeriesResult(bare) failed: %v", err)
+	}
+	if res.CurrentSliceID != "b0123456-structural-3-p0000003" {
+		t.Errorf("CurrentSliceID = %q, want latest Series 3 slice", res.CurrentSliceID)
+	}
+	if len(res.Episodes) != 1 || res.Episodes[0].ID != "m0000003" {
+		t.Errorf("unexpected episodes for latest season: %+v", res.Episodes)
+	}
+
+	// 2. Explicit ?seriesId=... should be respected (user chose Series 1).
+	resExplicit, err := FetchSeriesResult(srv.URL + "/iplayer/episodes/b0123456?seriesId=b0123456-structural-1-p0000001")
+	if err != nil {
+		t.Fatalf("FetchSeriesResult(explicit) failed: %v", err)
+	}
+	if resExplicit.CurrentSliceID != "b0123456-structural-1-p0000001" || resExplicit.Episodes[0].ID != "m0000001" {
+		t.Errorf("explicit seriesId was not preserved: slice=%q eps=%+v", resExplicit.CurrentSliceID, resExplicit.Episodes)
+	}
+
+	// 3. Manual slices should keep BBC's default (Series 24 first).
+	resManual, err := FetchSeriesResult(srv.URL + "/iplayer/episodes/b0999999")
+	if err != nil {
+		t.Fatalf("FetchSeriesResult(manual) failed: %v", err)
+	}
+	if resManual.CurrentSliceID != "b0999999-manual-1-series_24" || resManual.Episodes[0].ID != "m0000024" {
+		t.Errorf("manual slice default was not preserved: slice=%q eps=%+v", resManual.CurrentSliceID, resManual.Episodes)
+	}
+}
