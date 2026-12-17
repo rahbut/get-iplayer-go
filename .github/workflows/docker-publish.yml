@@ -4,6 +4,11 @@ on:
   push:
     branches:
       - main
+  schedule:
+    # Weekly Monday 04:00 UTC rebuild to pick up fresh Go 1.27.x, Debian,
+    # and distroless/static-debian13 security updates.
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -35,7 +40,9 @@ jobs:
 
       - name: Generate version
         id: version
-        run: echo "value=v$(date -u +'%Y.%m.%d')-$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "value=v$(date -u +'%Y.%m.%d')-$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          echo "build_time=$(git show -s --format=%cI HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Extract metadata
         id: meta
@@ -52,11 +59,12 @@ jobs:
           context: .
           file: deploy/Dockerfile
           platforms: linux/amd64,linux/arm64
+          pull: true
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
           build-args: |
-            BUILD_TIME=${{ github.event.head_commit.timestamp }}
+            BUILD_TIME=${{ steps.version.outputs.build_time }}
             VERSION=${{ steps.version.outputs.value }}
