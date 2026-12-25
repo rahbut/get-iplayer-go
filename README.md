@@ -41,11 +41,33 @@ docker run -p 7373:7373 -v ./downloads:/app/downloads ghcr.io/rahbut/get-iplayer
 
 Then open `http://localhost:7373` in your browser.
 
+Or use the provided Compose file (pulls from GHCR by default):
+
+```bash
+docker compose -f deploy/docker-compose.yml up -d
+```
+
+Or save this as `compose.yaml` and run `docker compose up -d`:
+
+```yaml
+services:
+  get-iplayer:
+    image: ghcr.io/rahbut/get-iplayer-go:latest
+    container_name: get-iplayer-go
+    ports:
+      - "7373:7373"
+    volumes:
+      - ./downloads:/app/downloads
+    restart: unless-stopped
+```
+
 To build from source instead:
 
 ```bash
 docker build -f deploy/Dockerfile -t get-iplayer-go .
 ```
+
+See [DEPLOY.md](DEPLOY.md) for full server deployment instructions, including how to set up a persistent stack with automatic restarts.
 
 ## Usage
 
@@ -124,18 +146,6 @@ Opens a web interface at `http://localhost:7373` with:
   - Episodes download sequentially with an overall queue progress bar alongside per-episode progress (3-step Audio/Video/Mux for video, 2-step Audio/Finalizing for BBC Sounds)
   - A summary card at the end lists every episode with its filename and file size, or the reason it failed
 - **Quality-of-life touches** — click any thumbnail to preview enlarged high-res artwork, click the **get-iplayer-go** heading to return to the home view, switch light/dark themes, and monitor real-time WebSocket progress with current-episode or full-queue cancel support
-
-### Docker
-
-```bash
-# Pull and run the web UI
-docker run -p 7373:7373 -v ./downloads:/app/downloads ghcr.io/rahbut/get-iplayer-go:latest
-
-# Or use the provided Compose file (pulls from GHCR by default)
-docker compose -f deploy/docker-compose.yml up -d
-```
-
-See [DEPLOY.md](DEPLOY.md) for full server deployment instructions, including how to set up a persistent stack with automatic restarts.
 
 ## Performance
 
